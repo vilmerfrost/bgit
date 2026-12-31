@@ -260,7 +260,7 @@ write (`config a.b c`, `remote add`, `symbolic-ref HEAD <ref>`), a flag, a field
   `--deduplicate` is given without `-s` or `-u`). `-i` needs
   `--exclude-standard` and `-c` or `-o`, else the exit code is 128. With `--error-unmatch`, a path that names nothing gives exit code 1.
   There is no pathspec magic (`:/a`). `core.quotePath` counts.
-- `for-each-ref --format` knows `refname`, `objectname`, `objecttype`, `HEAD`, `upstream` (also `:track` and `:trackshort`), `subject`, the names
+- `for-each-ref --format` knows `refname`, `objectname` (`:short`, `:short=<n>`), `objecttype`, `parent` (`:short`, `:short=<n>`), `HEAD`, `upstream` (also `:track` and `:trackshort`), `subject`, the names
   and addresses of author, committer and tagger, and the four dates in the forms `:iso8601`, `:iso-strict`, `:short`, `:unix` and `:raw`.
   `:short` and `:lstrip=<n>` work for ref names. `--sort` takes `refname`, `objectname` or a date, with `-` for the other way round, and may repeat.
   For upstream output here or in `status`, external `remote.*.fetch` or `branch.*` settings cause exit 4. Git can then apply the
@@ -272,7 +272,7 @@ write (`config a.b c`, `remote add`, `symbolic-ref HEAD <ref>`), a flag, a field
 
 JSON: `config` `{"entries":[{"key","value"}],"count"}`; `remote` `{"remotes":[{"name","fetch","push":[]}],"count"}`; `get-url`
 `{"name","url"}`; `ls-files` `{"files":[],"count","unmatched":[]}`, with `-s` or `-u` also `entries` `[{"path","mode","sha","stage"}]`; `for-each-ref`
-`{"refs":[{"refname","short","sha","type","upstream","current","subject","date"}],"count"}`; `symbolic-ref` `{"name","target"}`; `--is-ancestor` `{"is_ancestor"}`.
+`{"refs":[{"refname","short","sha","type","upstream","current","subject","date"}],"count"}`; `symbolic-ref` `{"name","target"}` (or `{"error":{"code","message"}}` on miss, including with `-q`); `--is-ancestor` `{"is_ancestor"}`.
 
 ### `blame`
 

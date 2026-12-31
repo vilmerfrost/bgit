@@ -65,6 +65,13 @@ fn Cache.get(mut c: Cache, key: bgit.util.Oid, mut out: Vec<u8>) -> u8 {
     0
 }
 
+/// Type of a kept object without copying its bytes; 0 when it is not kept.
+fn Cache.kind(c: Cache, key: bgit.util.Oid) -> u8 {
+    if c.young.get_view(key) is .Some(k) { return k.kind }
+    if c.old.get_view(key) is .Some(k) { return k.kind }
+    0
+}
+
 pub linear struct Store {
     /// The folder that no alternate may leave, and the shared Git folder.
     root: str
@@ -89,11 +96,14 @@ pub linear struct Store {
     scratch: std.compress.deflate.InflateScratch
     last: u64
     spare: Vec<u8>
+    /// Loose object fanout listings cached for one store generation (prefix lookups).
+    loose_fan: Map<u64, Vec<bgit.util.Oid>>
+    loose_fan_gen: u64
 }
 
 pub fn store(root: str, common: str) -> Store {
     Store { root: root.clone(), common: common.clone(), packs: Vec.new_linear<Pack>(), multis: Vec.new_linear<Multi>(), gen: 1, plain: false, dirs: [], bases: cache(), ids: cache(),
-            made: Map.new(), swaps: Map.new(), scratch: std.compress.deflate.InflateScratch.new(), last: 0, spare: [] }
+            made: Map.new(), swaps: Map.new(), scratch: std.compress.deflate.InflateScratch.new(), last: 0, spare: [], loose_fan: Map.new(), loose_fan_gen: 0 }
 }
 
 /// Unmapping consumes the handle even when it fails; there is nothing left to do then.
@@ -121,7 +131,7 @@ fn close_multis(mut s: Store) {
 
 pub fn close(move s: Store) {
     close_all(mut s)
-    let Store { root: _, common: _, packs, multis, gen: _, plain: _, dirs: _, bases: _, ids: _, made: _, swaps: _, scratch: _, last: _, spare: _ } = move s
+    let Store { root: _, common: _, packs, multis, gen: _, plain: _, dirs: _, bases: _, ids: _, made: _, swaps: _, scratch: _, last: _, spare: _, loose_fan: _, loose_fan_gen: _ } = move s
     packs.drain_with { move p => close_pack(move p) }
     multis.drain_with { move m => close_multi(move m) }
 }
@@ -516,6 +526,46 @@ fn loose_file(dir: str, o: bgit.util.Oid) -> Option<std.bytes.Bytes> needs { std
     bgit.disk.admin_file("$fan/${h[2..]}", OBJECT_MAX, .Any)?
 }
 
+/// Type of a pack entry without inflating its body or delta chain.
+fn pack_kind(mut s: Store, p: u64, off: u64) -> u8 needs { std.sys.Fs } fails { bgit.GitError } {
+    let cur = off
+    for _ in 0u64..CHAIN_MAX + 1 {
+        let (t, _, i) = head(data_of(s.packs, p), cur)?
+        if t >= 1 && t <= 4 { return t }
+        if t != 6 && t != 7 { fail bad("its type is unknown") }
+        let (next, _) = base_of(mut s, p, t, i, cur)?
+        cur = next
+    }
+    fail bad("a delta chain is too long or runs in a circle")
+}
+
+/// Type of a loose object's file without retaining its body.
+fn loose_kind(mut scratch: std.compress.deflate.InflateScratch, raw: [u8], mut buf: Vec<u8>) -> u8 fails { bgit.GitError } {
+    buf.clear()
+    let options = std.compress.deflate.Options { max_out: OBJECT_MAX + 64, size_hint: raw.len() * 4 }
+    let _ = std.compress.deflate.inflate_zlib_consumed_with_scratch_into(raw, options, mut scratch, mut buf) catch { _ => fail bad("its zlib data is broken") }
+    let nul = bgit.util.find(buf, 0, 0)
+    let gap = bgit.util.find(buf, 0, ' ')
+    if nul >= buf.len() || gap >= nul || nul > 40 { fail bad("a loose object has no header") }
+    let kind: u8 = if bgit.util.at(buf, 0, "commit ") { COMMIT } else if bgit.util.at(buf, 0, "tree ") { TREE }
+        else if bgit.util.at(buf, 0, "blob ") { BLOB } else if bgit.util.at(buf, 0, "tag ") { TAG } else { fail bad("its type is unknown") }
+    if (bgit.util.decimal(buf.view_of()[gap + 1..nul]) ?? std.u64.MAX) != buf.len() - nul - 1 { fail bad("its size is wrong") }
+    kind
+}
+
+/// One look at the packs and the loose objects for type only; 0 when none has the id.
+fn fetch_kind(mut s: Store, o: bgit.util.Oid) -> u8 needs { std.sys.Fs } fails { bgit.GitError } {
+    if locate(mut s, o)? is .Some(at) { if opened(mut s, at.0)? { return pack_kind(mut s, at.0, at.1)? } }
+    let tmp: Vec<u8> = std.mem.take(mut s.spare)
+    let kind = try {
+        let got: u8 = 0
+        for d in s.dirs { if loose_file(d, o)? is .Some(b) { got = loose_kind(mut s.scratch, b, mut tmp)?; break } }
+        got
+    } catch { e => { s.spare = if tmp.cap() > 65536 { [] } else { move tmp }; fail e } }
+    s.spare = if tmp.cap() > 65536 { [] } else { move tmp }
+    kind
+}
+
 /// One look at the packs and the loose objects, without a check of the content; 0 when none has the id.
 fn fetch(mut s: Store, o: bgit.util.Oid, mut out: Vec<u8>) -> u8 needs { std.sys.Fs } fails { bgit.GitError } {
     if locate(mut s, o)? is .Some(at) { if opened(mut s, at.0)? { return unpack(mut s, at.0, at.1, mut out)? } }
@@ -528,6 +578,34 @@ fn proven(mut s: Store, o: bgit.util.Oid, mut out: Vec<u8>) -> u8 needs { std.sy
     let kind = fetch(mut s, o, mut out)?
     if kind != 0 && bgit.util.object_id(kind_name(kind), out) != o { fail bad("its content does not match its id (SHA-1 mismatch)") }
     kind
+}
+
+/// Read the type of an object without inflating packed bodies or populating the object cache; 0 when missing.
+pub fn Store.kind_of(mut s: Store, name: bgit.util.Oid) -> u8 needs { std.sys.Fs } fails { bgit.GitError } {
+    let o = if s.swaps.len() > 0 { s.swaps.lookup(name) ?? name } else { name }
+    if s.made.len() > 0 { if s.made.get_view(o) is .Some(k) { return k.kind } }
+    if o == EMPTY_TREE { return TREE }
+    if o == EMPTY_BLOB { return BLOB }
+    let kept = s.ids.kind(o)
+    if kept != 0 { return kept }
+    if s.dirs.len() == 0 { let _ = s.scan()? }
+    let again = false
+    for _ in 0u64..66 {
+        let got: Option<u8> = try { Option.Some(fetch_kind(mut s, o)?) } catch { bgit.GitError { code, message } => {
+            if again && s.multis.len_linear() == 0 { fail bgit.GitError { code, message } }
+            .None
+        } }
+        let .Some(kind) = got else {
+            if !again { again = true; s.gen += 1; continue }
+            s.plain = true
+            s.bases = cache()
+            close_multis(mut s)
+            continue
+        }
+        if kind != 0 { return kind }
+        if !s.scan()? { return 0 }
+    }
+    fail bgit.busy("the packs kept changing while an object was read")
 }
 
 /// Read an object into `out` and give its type; 0 when the repository does not have it. A repack that runs meanwhile
@@ -543,8 +621,23 @@ pub fn Store.read(mut s: Store, name: bgit.util.Oid, mut out: Vec<u8>) -> u8 nee
     s.stored(o, mut out)?
 }
 
+/// Read and verify an object into `out` without retaining it in the commit/tree cache (for one-shot streaming scans).
+pub fn Store.read_uncached(mut s: Store, name: bgit.util.Oid, mut out: Vec<u8>) -> u8 needs { std.sys.Fs } fails { bgit.GitError } {
+    let o = if s.swaps.len() > 0 { s.swaps.lookup(name) ?? name } else { name }
+    if s.made.len() > 0 { if s.made.get_view(o) is .Some(k) { out.clear(); out.push_bytes(k.data); return k.kind } }
+    if o == EMPTY_TREE { out.clear(); return TREE }
+    if o == EMPTY_BLOB { out.clear(); return BLOB }
+    let kept = s.ids.get(o, mut out)
+    if kept != 0 { return kept }
+    stored_with(mut s, o, mut out, false)?
+}
+
 /// Read and verify the actual object. A commit must not rely on an in-memory merge, a replacement or a virtual empty blob.
 pub fn Store.stored(mut s: Store, o: bgit.util.Oid, mut out: Vec<u8>) -> u8 needs { std.sys.Fs } fails { bgit.GitError } {
+    stored_with(mut s, o, mut out, true)?
+}
+
+fn stored_with(mut s: Store, o: bgit.util.Oid, mut out: Vec<u8>, keep: bool) -> u8 needs { std.sys.Fs } fails { bgit.GitError } {
     if s.dirs.len() == 0 { let _ = s.scan()? }
     let again = false
     for _ in 0u64..66 {
@@ -563,7 +656,7 @@ pub fn Store.stored(mut s: Store, o: bgit.util.Oid, mut out: Vec<u8>) -> u8 need
             continue
         }
         if kind != 0 {
-            if kind == COMMIT || kind == TREE { s.ids.put(o, kind, out.clone()) }
+            if keep && (kind == COMMIT || kind == TREE) { s.ids.put(o, kind, out.clone()) }
             return kind
         }
         if !s.scan()? { return 0 }
@@ -632,12 +725,38 @@ pub fn Store.prefixed(mut s: Store, digits: str) -> Vec<bgit.util.Oid> needs { s
             if out.len() > 4096 { fail bgit.bad_args("a short id matches too many objects") }
         }
     }
-    for d in s.dirs {
-        if !bgit.disk.is_dir("$d/${low[0..2]}") { continue }
-        let list = std.sys.Fs.list("$d/${low[0..2]}") catch { std.sys.IoError { .. } => continue }
-        for e in list {
-            let name = "${low[0..2]}${e.name}"
-            if name.len() == 40 && name.starts_with(low) { if bgit.util.oid_hex(name, 0) is .Some(o) { out.push(o) } }
+    if s.loose_fan_gen != s.gen { s.loose_fan = Map.new(); s.loose_fan_gen = s.gen }
+    let fan = from.a >> 56
+    let fan_hex: str = low[0..2].clone()
+    for di in 0..s.dirs.len() {
+        let key = di * 256 + fan
+        if s.loose_fan.get_view(key) is .None {
+            let ids: Vec<bgit.util.Oid> = []
+            let path = "${s.dirs[di]}/$fan_hex"
+            if bgit.disk.is_dir(path) {
+                let list = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => [] }
+                for e in list {
+                    if e.name.len() == 38 {
+                        if bgit.util.oid_hex("$fan_hex${e.name}", 0) is .Some(o) { ids.push(o) }
+                    }
+                }
+                ids.sort()
+            }
+            s.loose_fan.insert(key, move ids)
+        }
+        if s.loose_fan.get_view(key) is .Some(ids) {
+            let lo: u64 = 0
+            let hi = ids.len()
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if ids[mid] < from { lo = mid + 1 } else { hi = mid }
+            }
+            while lo < ids.len() {
+                if !ids[lo].hex().starts_with(low) { break }
+                out.push(ids[lo])
+                lo += 1
+                if out.len() > 4096 { fail bgit.bad_args("a short id matches too many objects") }
+            }
         }
     }
     out.sort()
@@ -693,5 +812,28 @@ test "MemFs: alternates and links" {
         std.sys.Fs.rename("/r/.git/objects/pack", "/r/p")?
         std.sys.Fs.symlink("/out/objects", "/r/.git/objects/pack")?
         assert try { let _ = s.scan()?; false } catch { bgit.GitError { code, .. } => code == .Refused }
+    }
+}
+
+test "MemFs: kind_of and read_uncached skip ids cache and prefixed caches loose fanout" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/.git/objects/pack")?
+        let body: [u8] = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\ncommitter C <c@d> 1 +0000\n\nhi\n"
+        let oid = bgit.util.object_id("commit", body)
+        let h = oid.hex()
+        let raw = std.bytes.Bytes.new()
+        raw.push_str("commit ${body.len()}")
+        raw.push_byte(0)
+        raw.push_bytes(body)
+        std.sys.Fs.make_dir_all("/r/.git/objects/${h[..2]}")?
+        std.sys.Fs.write_atomic("/r/.git/objects/${h[..2]}/${h[2..]}", std.compress.deflate.deflate_zlib(raw))?
+        let s = store("/r", "/r/.git")
+        defer close(move s)
+        let _ = s.scan()?
+        assert s.kind_of(oid)? == COMMIT && s.ids.kind(oid) == 0
+        let out: Vec<u8> = []
+        assert s.read_uncached(oid, mut out)? == COMMIT && out.len() == body.len() && s.ids.kind(oid) == 0
+        assert s.prefixed(h[..7].clone())? == [oid]
+        assert s.prefixed(h[..7].clone())? == [oid] && s.loose_fan.len() == 1
     }
 }

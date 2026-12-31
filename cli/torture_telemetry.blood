@@ -12,7 +12,7 @@ d=0; BLOODTOOLS_TELEMETRY=1 "$BGIT" "$@" > ../on.out 2> ../on.err < /dev/null ||
 
 fn recording(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { bgit.cli.lab.Broken } {
     let _ = bgit.cli.lab.sh(l, "git init -q -b main w; cd w; echo 1 > a; git add a; git commit -qm 1; git checkout -q --orphan private; git commit -qm 2; echo 2 > a; echo private > private; mkdir d; cd ..; cp -R w det; git -C det checkout -q --detach; mkdir outside", [])?
-    let lines: [(str, str, u8, bool); 33] = [
+    let lines: [(str, str, u8, bool); 34] = [
         ("config --get private.x", "config", 1, true),
         ("rev-parse -q --verify private/x", "rev-parse", 1, true),
         ("rev-parse --verify private/x", "rev-parse", 128, true),
@@ -24,6 +24,7 @@ fn recording(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Fs, std.sy
         ("-C ../outside symbolic-ref --short HEAD", "symbolic-ref", 128, true),
         ("-C ../det symbolic-ref --short HEAD", "symbolic-ref", 128, true),
         ("-C ../det symbolic-ref -q HEAD", "symbolic-ref", 1, true),
+        ("-C ../det symbolic-ref -q HEAD --json", "symbolic-ref", 1, true),
         ("symbolic-ref private/x", "symbolic-ref", 128, true),
         ("ls-files --error-unmatch private/x", "ls-files", 1, true),
         ("merge-base --is-ancestor main private", "merge-base", 1, true),

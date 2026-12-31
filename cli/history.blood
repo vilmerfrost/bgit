@@ -64,7 +64,7 @@ fn names_rev(mut r: bgit.Repo, word: str) -> bool needs { std.sys.Fs } fails { b
     }
 }
 
-fn show_commit(mut r: bgit.Repo, s: bgit.Shown, a: Args, open: bool, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { bgit.GitError } {
+fn show_commit(mut r: bgit.Repo, s: bgit.Shown, a: Args, style: StatusStyle, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { bgit.GitError } {
     let medium = a.format is .None
     for i in 0..s.tags.len() {
         if i > 0 { out.push_byte('\n') }
@@ -73,14 +73,22 @@ fn show_commit(mut r: bgit.Repo, s: bgit.Shown, a: Args, open: bool, mut out: st
     if a.paths.len() > 0 && r.changed_files(.Single { rev: s.oid.hex() }, a.paths)?.len() == 0 { return }
     if s.tags.len() > 0 && medium { out.push_byte('\n') }
     let head = std.bytes.Bytes.new()
-    bgit.render.pretty(s.oid, r.short_id(s.oid, .None)?, s.parents, s.text, a.format, mut head)?
+    let least = r.default_abbrev(style.abbrev)?
+    let short = r.abbreviate_with(s.oid, least)?
+    let need_parents = (medium && s.parents.len() > 1) || (if a.format is .Some(f) { f.contains("%p") } else { false })
+    if need_parents {
+        let short_parents: Vec<str> = [r.abbreviate_with(p, least)? for p in s.parents]
+        bgit.render.pretty_with(s.oid, short, s.parents, short_parents, s.text, a.format, mut head)?
+    } else {
+        bgit.render.pretty(s.oid, short, s.parents, s.text, a.format, mut head)?
+    }
     out.push_bytes(head)
     if a.has("--no-patch") { return }
     let g = bgit.Range.Single { rev: s.oid.hex() }
     let body = std.bytes.Bytes.new()
     if a.has("--stat") || a.has("--numstat") {
         let d = r.diff_stat(g, a.paths)?
-        if a.has("--stat") { if open { bgit.render.graph_open(d, true, mut body) } else { bgit.render.graph(d, mut body) } } else { bgit.render.stat_text(d, mut body) }
+        if a.has("--stat") { if style.open { bgit.render.graph_open(d, true, mut body) } else { bgit.render.graph(d, mut body) } } else { bgit.render.stat_text(d, mut body) }
     } else if a.names || a.has("--name-status") {
         let list = r.changed_files(g, a.paths)?
         if a.names { bgit.render.names_text(list, mut body) } else { bgit.render.changed_text(list, mut body) }

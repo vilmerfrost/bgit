@@ -59,8 +59,8 @@ fn log_options(a: Args) -> bgit.LogOptions fails { bgit.GitError } {
     o
 }
 
-/// `log`. `cli`: the medium format of git; else one line for each commit.
-fn log(mut r: bgit.Repo, a: Args, cli: bool, mut w: bgit.json.Writer, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { bgit.GitError } {
+/// `log`. `style.cli`: the medium format of git; else one line for each commit.
+fn log(mut r: bgit.Repo, a: Args, style: StatusStyle, mut w: bgit.json.Writer, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { bgit.GitError } {
     words(a, 0, 2)?
     let o = log_options(a)?
     let deep = !(a.pickaxe is .None) || !(a.symbol is .None) || a.greps.len() > 0
@@ -81,15 +81,23 @@ fn log(mut r: bgit.Repo, a: Args, cli: bool, mut w: bgit.json.Writer, mut out: s
         return
     }
     let medium = a.format is .None && !a.oneline
-    let ids: Vec<str> = if a.oneline || cli || !medium { r.log_ids(l)? } else { [] }
-    if medium && !cli { bgit.render.log_text(l, mut out) }
+    let want_ids = a.oneline || style.cli || !medium
+    let least = if want_ids { r.default_abbrev(style.abbrev)? } else { 0 }
+    let want_short_p = if a.format is .Some(f) { f.contains("%p") } else { false }
+    if medium && !style.cli { bgit.render.log_text(l, mut out) }
     else {
         for i in 0..l.commits.len() {
             let c = l.commits[i]
-            if a.oneline { out.push_str("${ids[i]} ${c.subject}\n") }
+            let short = if want_ids { r.abbreviate_with(c.oid, least)? } else { "" }
+            if a.oneline { out.push_str("$short ${c.subject}\n") }
             else {
                 if i > 0 && medium { out.push_byte('\n') }
-                bgit.render.pretty(c.oid, ids[i], c.parents, r.commit_text(c.oid)?, a.format, mut out)?
+                if (medium && c.parents.len() > 1) || want_short_p {
+                    let short_parents: Vec<str> = [r.abbreviate_with(p, least)? for p in c.parents]
+                    bgit.render.pretty_with(c.oid, short, c.parents, short_parents, r.commit_text(c.oid)?, a.format, mut out)?
+                } else {
+                    bgit.render.pretty(c.oid, short, c.parents, r.commit_text(c.oid)?, a.format, mut out)?
+                }
             }
             if !patches { continue }
             if c.patch is .Some(p) {

@@ -6,9 +6,16 @@ namespace bgit.cli
 /// A piece of a format: text as it is, or a field.
 enum Part { Text { s: std.bytes.Bytes }, Field { name: str } }
 
-const FIELDS: str = " refname refname:short objectname objectname:short objecttype upstream upstream:short upstream:track upstream:track,nobracket upstream:trackshort HEAD subject contents:subject authorname authoremail committername committeremail taggername taggeremail "
+const FIELDS: str = " refname refname:short objectname objectname:short objecttype parent parent:short upstream upstream:short upstream:track upstream:track,nobracket upstream:trackshort HEAD subject contents:subject authorname authoremail committername committeremail taggername taggeremail "
 /// Behind `committerdate`, `authordate`, `taggerdate` and `creatordate`; none is git's usual form.
 const DATES: str = " default iso iso8601 iso-strict iso8601-strict short unix raw "
+
+/// How many digits `short=N` asks for (Git requires a positive integer).
+fn short_len(form: str) -> Option<u64> {
+    if !form.starts_with("short=") { return .None }
+    let .Some(n) = bgit.util.decimal(form[6..]) else { return .None }
+    if n == 0 { .None } else { .Some(n) }
+}
 
 /// Whether bgit has the field, with what stands behind its colon.
 fn is_field(name: str) -> bool {
@@ -16,6 +23,7 @@ fn is_field(name: str) -> bool {
     if FIELDS.contains(" $name ") { return true }
     let cut = name.find(":") ?? name.len()
     let (word, form) = (name[..cut].clone(), if cut < name.len() { name[cut + 1..].clone() } else { "" })
+    if word == "objectname" || word == "parent" { return !(short_len(form) is .None) }
     if word == "committerdate" || word == "authordate" || word == "taggerdate" || word == "creatordate" { return cut == name.len() || (form != "" && DATES.contains(" $form ")) }
     (word == "refname" || word == "upstream") && !(strip(form) is .None)
 }
@@ -106,7 +114,25 @@ fn tracked(t: bgit.Track, brackets: bool) -> str {
 
 fn mail(p: bgit.commit.Person) -> str { if p.name == "" && p.email == "" && p.date == "" { "" } else { "<${p.email}>" } }
 
-/// The text of one field.
+fn parents_hex(list: Vec<bgit.util.Oid>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..list.len() {
+        if i > 0 { out.push_byte(' ') }
+        list[i].push_hex(mut out)
+    }
+    bgit.util.text(out)
+}
+
+fn parents_short(mut r: bgit.Repo, list: Vec<bgit.util.Oid>, least: u64) -> str needs { std.sys.Fs } fails { bgit.GitError } {
+    let out = std.bytes.Bytes.new()
+    for i in 0..list.len() {
+        if i > 0 { out.push_byte(' ') }
+        out.push_str(r.abbreviate_with(list[i], least)?)
+    }
+    bgit.util.text(out)
+}
+
+/// The text of one field (non-abbreviating fields; `:short=N` and `parent:short` are handled with the repo).
 fn field(x: bgit.RefRow, name: str) -> str {
     let cut = name.find(":") ?? name.len()
     let word: str = name[..cut].clone()
@@ -118,6 +144,7 @@ fn field(x: bgit.RefRow, name: str) -> str {
         "objectname" => x.oid.hex()
         "objectname:short" => x.id.clone()
         "objecttype" => x.kind.clone()
+        "parent" => parents_hex(x.told.parents)
         "upstream" => x.upstream_full.clone()
         "upstream:short" => x.upstream.clone()
         "upstream:track" => tracked(x.track, true)
@@ -135,27 +162,53 @@ fn field(x: bgit.RefRow, name: str) -> str {
     }
 }
 
+fn render_field(mut r: bgit.Repo, x: bgit.RefRow, name: str, default_abbrev: u64) -> str needs { std.sys.Fs } fails { bgit.GitError } {
+    if name == "parent:short" { return parents_short(mut r, x.told.parents, default_abbrev)? }
+    let cut = name.find(":") ?? name.len()
+    if cut < name.len() {
+        let word: str = name[..cut].clone()
+        let form: str = name[cut + 1..].clone()
+        if short_len(form) is .Some(n) {
+            let clamped = std.num.clamp(n, 4, 40)
+            if word == "objectname" { return r.abbreviate_with(x.oid, clamped)? }
+            if word == "parent" { return parents_short(mut r, x.told.parents, clamped)? }
+        }
+    }
+    field(x, name)
+}
+
 fn for_each_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
     if a.json && !(a.format is .None) { fail bgit.bad_args("--format and --json exclude each other") }
     let parts = format(a.format ?? "%(objectname) %(objecttype)%09%(refname)")?
     let short = a.json || asks(parts, ["refname:short"])
     let up = a.json || asks(parts, ["upstream"])
     let id = !a.json && asks(parts, ["objectname:short"])
+    let parents = !a.json && asks(parts, ["parent"])
     let kind = a.json || asks(parts, ["objecttype"])
-    let told = a.json || asks(parts, ["subject", "contents", "author", "committer", "tagger", "creator"])
-    let q = bgit.RefQuery { patterns: a.words[1..].to_vec(), limit: a.count, sort: sort_keys(a.sort)?, short, id, kind, told, upstream: up, track: asks(parts, ["upstream:track"]) }
+    let text_fields = a.json || asks(parts, ["subject", "contents", "authorname", "authoremail", "committername", "committeremail", "taggername", "taggeremail"])
+    let date_fields = !a.json && asks(parts, ["authordate", "committerdate", "taggerdate", "creatordate"])
+    let told = text_fields || date_fields
+    let q = bgit.RefQuery {
+        patterns: a.words[1..].to_vec(), limit: a.count, sort: sort_keys(a.sort)?,
+        short, id, kind, told, parents, dates_only: !text_fields && !parents,
+        upstream: up, track: asks(parts, ["upstream:track"]),
+    }
     let (r, _) = placed(a)?
     defer bgit.close(move r)
     if up { check_tracking(settled(r, "the upstream", { k => tracking_key(k) })?, r.conf.entries)? }
     if short || up { q.strict = wary(r)? }
-    if id { q.least = digits(r)? }
-    let rows = r.ref_rows(q)?
+    if id || parents { q.least = digits(r)? }
+    let plan = r.ref_plan(q)?
+    let n = plan.len()
+    let default_abbrev = plan.default_abbrev()
+    let buf: Vec<u8> = []
     if a.json {
         let w = bgit.json.writer()
         w.open('{')
         w.key("refs")
         w.open('[')
-        for x in rows {
+        for i in 0..n {
+            let x = r.ref_at(plan, i, mut buf)?
             w.open('{')
             w.kv("refname", x.name); w.kv("short", x.short); w.kv("sha", x.oid.hex()); w.kv("type", x.kind)
             w.key("upstream")
@@ -166,32 +219,33 @@ fn for_each_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgi
             w.close('}')
         }
         w.close(']')
-        w.kn("count", rows.len())
+        w.kn("count", n)
         w.close('}')
         return Output { text: ended(mut w), code: 0 }
     }
     let out = std.bytes.Bytes.new()
-    for x in rows {
-        for p in parts { match p { .Text { s } => out.push_bytes(s), .Field { name } => out.push_str(field(x, name)) } }
+    for i in 0..n {
+        let x = r.ref_at(plan, i, mut buf)?
+        for p in parts { match p { .Text { s } => out.push_bytes(s), .Field { name } => out.push_str(render_field(mut r, x, name, default_abbrev)?) } }
         out.push_byte('\n')
     }
     Output { text: out, code: 0 }
 }
 
 test "a format of for-each-ref" {
-    for (text, want) in [("%(refname)", "refname"), ("a%%b%41%zz%", "'a%bA%zz%'"), ("%(objectname) x%(refname:short)", "objectname|' x'|refname:short"), ("", ""), ("%(committerdate:iso8601)%(HEAD)", "committerdate:iso8601|HEAD"), ("%(refname:lstrip=2)", "refname:lstrip=2")] {
+    for (text, want) in [("%(refname)", "refname"), ("a%%b%41%zz%", "'a%bA%zz%'"), ("%(objectname) x%(refname:short)", "objectname|' x'|refname:short"), ("", ""), ("%(committerdate:iso8601)%(HEAD)", "committerdate:iso8601|HEAD"), ("%(refname:lstrip=2)", "refname:lstrip=2"), ("%(objectname:short=9)|%(parent)|%(parent:short)|%(parent:short=5)", "objectname:short=9|'|'|parent|'|'|parent:short|'|'|parent:short=5")] {
         let said: Vec<str> = []
         for p in format(text)? { match p { .Text { s } => said.push("'${bgit.util.text(s)}'"), .Field { name } => said.push(name.clone()) } }
         assert std.text.join(said, "|") == want
     }
-    for bad in ["%(", "%(refname", "%(tree)", "%()", "%(refname refname:short)", "%(refname:strip=-2)", "%(refname:strip=)", "%(if)", "%(committerdate:relative)", "%(committerdate:)", "%(subject:sanitize)", "%(objectname:lstrip=1)"] { assert try { let _ = format(bad)?; false } catch { bgit.GitError { code, .. } => code == .BadArgs } }
+    for bad in ["%(", "%(refname", "%(tree)", "%()", "%(refname refname:short)", "%(refname:strip=-2)", "%(refname:strip=)", "%(if)", "%(committerdate:relative)", "%(committerdate:)", "%(subject:sanitize)", "%(objectname:lstrip=1)", "%(objectname:short=0)", "%(objectname:short=abc)", "%(parent:short=0)", "%(parent:short=-1)"] { assert try { let _ = format(bad)?; false } catch { bgit.GitError { code, .. } => code == .BadArgs } }
 }
 
 test "fields of a ref" {
     let who = bgit.commit.Person { name: "C", email: "c@d", at: 1700000000, date: "2023-11-14T23:43:20+01:30" }
-    let x = bgit.RefRow { name: "refs/heads/a/b", oid: bgit.odb.EMPTY_TREE, upstream_full: "refs/remotes/o/a", track: .Apart { ahead: 1, behind: 2 }, told: bgit.Told { committer: who } }
+    let x = bgit.RefRow { name: "refs/heads/a/b", oid: bgit.odb.EMPTY_TREE, upstream_full: "refs/remotes/o/a", track: .Apart { ahead: 1, behind: 2 }, told: bgit.Told { committer: who, parents: [bgit.odb.EMPTY_TREE, bgit.odb.EMPTY_BLOB] } }
     for (name, want) in [("refname:lstrip=2", "a/b"), ("refname:strip=0", "refs/heads/a/b"), ("refname:lstrip=4", ""), ("refname:lstrip=9", ""), ("upstream:lstrip=1", "remotes/o/a"), ("upstream:track", "[ahead 1, behind 2]"), ("upstream:track,nobracket", "ahead 1, behind 2"), ("upstream:trackshort", "<>"),
-        ("HEAD", " "), ("committeremail", "<c@d>"), ("authoremail", ""), ("committerdate", "Tue Nov 14 23:43:20 2023 +0130"), ("committerdate:iso8601", "2023-11-14 23:43:20 +0130"), ("creatordate:unix", "1700000000"), ("committerdate:raw", "1700000000 +0130"), ("committerdate:short", "2023-11-14"), ("authordate", ""), ("taggerdate:unix", "")] {
+        ("HEAD", " "), ("parent", "${bgit.odb.EMPTY_TREE.hex()} ${bgit.odb.EMPTY_BLOB.hex()}"), ("committeremail", "<c@d>"), ("authoremail", ""), ("committerdate", "Tue Nov 14 23:43:20 2023 +0130"), ("committerdate:iso8601", "2023-11-14 23:43:20 +0130"), ("creatordate:unix", "1700000000"), ("committerdate:raw", "1700000000 +0130"), ("committerdate:short", "2023-11-14"), ("authordate", ""), ("taggerdate:unix", "")] {
         assert is_field(name) && field(x, name) == want
     }
     assert sort_keys(["refname", "-committerdate"])? == [(bgit.RefKey.Committer, true), (bgit.RefKey.Name, false)]

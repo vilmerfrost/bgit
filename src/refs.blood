@@ -19,8 +19,6 @@ pub struct Refs {
     raw: std.bytes.Bytes
     start: u64
     sig: Option<bgit.disk.Sig>
-    /// Every row, once somebody has asked for all of them.
-    rows: Option<Vec<Named>>
     /// How often packed-refs was read.
     pub loads: u64
 }
@@ -28,7 +26,7 @@ pub struct Refs {
 /// What HEAD says: the branch ref it names (full name), or none when it is detached; and the commit, when there is one.
 pub struct Head { pub branch: Option<str>, pub oid: Option<bgit.util.Oid> }
 
-pub fn refs(gitdir: str, common: str) -> Refs { Refs { gitdir: gitdir.clone(), common: common.clone(), raw: std.bytes.Bytes.new(), start: 0, sig: .None, rows: .None, loads: 0 } }
+pub fn refs(gitdir: str, common: str) -> Refs { Refs { gitdir: gitdir.clone(), common: common.clone(), raw: std.bytes.Bytes.new(), start: 0, sig: .None, loads: 0 } }
 
 fn odd(what: str) -> bgit.GitError { bgit.corrupt("the refs are broken: $what") }
 
@@ -128,7 +126,6 @@ fn load(mut r: Refs) needs { std.sys.Fs } fails { bgit.GitError } {
     for _ in 0u64..16 {
         let now = bgit.disk.sig(path)
         if now == r.sig { return }
-        r.rows = .None
         r.sig = .None
         r.raw = std.bytes.Bytes.new()
         r.start = 0
@@ -178,10 +175,7 @@ fn packed(mut r: Refs, name: str) -> Option<bgit.util.Oid> needs { std.sys.Fs } 
 fn packed_below(mut r: Refs, folder: str) -> Vec<Named> needs { std.sys.Fs } fails { bgit.GitError } {
     load(mut r)?
     if folder != "refs" { let lead = "$folder/"; let at = bound(r.raw, r.start, lead)?; return rows_from(r.raw, at, lead)? }
-    if r.rows is .Some(known) { return known.clone() }
-    let all = rows_from(r.raw, r.start, "")?
-    r.rows = .Some(all.clone())
-    all
+    rows_from(r.raw, r.start, "")?
 }
 
 // ---- loose refs ---------------------------------------------------------------------------------------------------------
@@ -331,6 +325,45 @@ pub fn Refs.dwim(mut r: Refs, name: str) -> Option<bgit.util.Oid> needs { std.sy
         if r.get(full)? is .Some(o) { return .Some(o) }
     }
     .None
+}
+
+/// Whether `target` stands in a sorted list of refs.
+fn has_named(known: Vec<Named>, target: str) -> bool {
+    let lo: u64 = 0
+    let hi = known.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        match std.text.cmp(known[mid].name, target) {
+            .Equal => return true
+            .Less => { lo = mid + 1 }
+            .Greater => { hi = mid }
+        }
+    }
+    false
+}
+
+/// Shorten a ref name using an already-loaded sorted list of all `refs/*` entries, avoiding per-ref disk probes.
+pub fn Refs.shorten_known(mut r: Refs, full: str, strict: bool, known: Vec<Named>) -> str needs { std.sys.Fs } fails { bgit.GitError } {
+    let heads: [str; 6] = ["", "refs/", "refs/tags/", "refs/heads/", "refs/remotes/", "refs/remotes/"]
+    let i: u64 = 5
+    while i > 0 {
+        let lead = heads[i]
+        let tail: str = if i == 5 { "/HEAD" } else { "" }
+        if full.len() > lead.len() + tail.len() && full.starts_with(lead) && full.ends_with(tail) {
+            let short: str = full[lead.len()..full.len() - tail.len()].clone()
+            let clash = for j in 0u64..(if strict { 6 } else { i }) {
+                if j == i { continue }
+                if j == 0 {
+                    if own(short) { if r.get(short)? is .Some(_) { break true } }
+                } else {
+                    if has_named(known, spellings(short)[j]) { break true }
+                }
+            } else { false }
+            if !clash { return short }
+        }
+        i -= 1
+    }
+    full.clone()
 }
 
 /// shorten_unambiguous_ref, not strict: the short name of an upstream.

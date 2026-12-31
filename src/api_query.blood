@@ -53,7 +53,13 @@ pub struct RefRow {
 pub enum Track { None, Gone, Apart { ahead: u64, behind: u64 } }
 
 /// What the object of a ref says itself, in the bytes that it has. A tag has a tagger, a commit an author and a committer.
-pub struct Told { pub subject: str = "", pub author: bgit.commit.Person = nobody(), pub committer: bgit.commit.Person = nobody(), pub tagger: bgit.commit.Person = nobody() }
+pub struct Told {
+    pub subject: str = ""
+    pub author: bgit.commit.Person = nobody()
+    pub committer: bgit.commit.Person = nobody()
+    pub tagger: bgit.commit.Person = nobody()
+    pub parents: Vec<bgit.util.Oid> = []
+}
 
 fn nobody() -> bgit.commit.Person { bgit.commit.Person { name: "", email: "", at: 0, date: "" } }
 
@@ -78,10 +84,96 @@ pub struct RefQuery {
     pub upstream: bool = false
     pub track: bool = false
     pub told: bool = false
+    pub parents: bool = false
+    /// When `told` is set and only dates are needed (no subject, names, emails or parents), reuse compact sort stamps.
+    pub dates_only: bool = false
     /// core.warnAmbiguousRefs: a short name stands for nothing else.
     pub strict: bool = true
     /// core.abbrev: at least this many digits.
     pub least: Option<u64> = .None
+}
+
+@derive(Copy)
+struct SortStamps {
+    kind: u8 = 0
+    author_at: u64 = 0
+    author_zone: i64 = 0
+    author_ok: bool = false
+    committer_at: u64 = 0
+    committer_zone: i64 = 0
+    committer_ok: bool = false
+    tagger_at: u64 = 0
+    tagger_zone: i64 = 0
+    tagger_ok: bool = false
+}
+
+fn SortStamps.creator_at(s: SortStamps) -> u64 { if s.tagger_at > 0 { s.tagger_at } else { s.committer_at } }
+
+fn parse_stamp(line: [u8]) -> (u64, i64, bool) {
+    let open = bgit.util.find(line, 0, '<')
+    let shut = std.bytes.rfind_byte(line, '>') ?? line.len()
+    if open >= line.len() || shut >= line.len() || shut < open { return (0, 0, false) }
+    let rest = bgit.util.trim(line[shut + 1..])
+    let gap = bgit.util.find(rest, 0, ' ')
+    let .Some(at) = bgit.util.decimal(rest[..gap]) else { return (0, 0, false) }
+    if gap >= rest.len() { return (at, 0, true) }
+    let zone = bgit.util.trim(rest[gap..])
+    if zone.len() < 2 || (zone[0] != '+' && zone[0] != '-') { return (at, 0, false) }
+    let .Some(z) = bgit.util.decimal(zone[1..]) else { return (at, 0, false) }
+    (at, if zone[0] == '-' { 0 - z.to_i64() } else { z.to_i64() }, true)
+}
+
+/// Extract timestamps and zone offsets from a commit or tag header with zero string allocations.
+fn object_stamps(kind: u8, b: [u8]) -> SortStamps {
+    let out = SortStamps { kind }
+    if kind != bgit.odb.COMMIT && kind != bgit.odb.TAG { return out }
+    let end = bgit.util.find(b, 0, 0)
+    let i: u64 = 0
+    while i < end {
+        let nl = std.num.min(bgit.util.find(b, i, '\n'), end)
+        if nl == i { break }
+        if kind == bgit.odb.COMMIT {
+            if !out.author_ok && out.author_at == 0 && bgit.util.at(b, i, "author ") {
+                let (at, z, ok) = parse_stamp(b[i + 7..nl])
+                out.author_at = at; out.author_zone = z; out.author_ok = ok
+            } else if !out.committer_ok && out.committer_at == 0 && bgit.util.at(b, i, "committer ") {
+                let (at, z, ok) = parse_stamp(b[i + 10..nl])
+                out.committer_at = at; out.committer_zone = z; out.committer_ok = ok
+            }
+        } else if !out.tagger_ok && out.tagger_at == 0 && bgit.util.at(b, i, "tagger ") {
+            let (at, z, ok) = parse_stamp(b[i + 7..nl])
+            out.tagger_at = at; out.tagger_zone = z; out.tagger_ok = ok
+        }
+        i = nl + 1
+    }
+    out
+}
+
+fn stamp_person(at: u64, zone: i64, ok: bool) -> bgit.commit.Person {
+    bgit.commit.Person { name: "", email: "", at, date: if ok { bgit.commit.iso(at, zone) } else { "" } }
+}
+
+fn stamps_told(s: SortStamps) -> Told {
+    Told {
+        author: stamp_person(s.author_at, s.author_zone, s.author_ok),
+        committer: stamp_person(s.committer_at, s.committer_zone, s.committer_ok),
+        tagger: stamp_person(s.tagger_at, s.tagger_zone, s.tagger_ok),
+    }
+}
+
+fn commit_parents(b: [u8]) -> Vec<bgit.util.Oid> {
+    let out: Vec<bgit.util.Oid> = []
+    let end = bgit.util.find(b, 0, 0)
+    let i: u64 = 0
+    while i < end {
+        let nl = std.num.min(bgit.util.find(b, i, '\n'), end)
+        if nl == i { break }
+        if nl - i >= 47 && bgit.util.at(b, i, "parent ") {
+            if bgit.util.oid_hex(b, i + 7) is .Some(o) { out.push(o) }
+        }
+        i = nl + 1
+    }
+    out
 }
 
 fn wanted(name: str, patterns: Vec<str>, mut fuel: u64) -> bool fails { GitError } {
@@ -121,62 +213,150 @@ fn told_by(kind: u8, b: [u8]) -> Told {
     }
     if kind != bgit.odb.COMMIT { return Told {} }
     let c = bgit.commit.shown(b)
-    Told { subject: headline(c.message), author: c.author.clone(), committer: c.committer.clone() }
+    Told { subject: headline(c.message), author: c.author.clone(), committer: c.committer.clone(), parents: commit_parents(b) }
 }
 
-/// The order of two rows: whether `a` stands before `b`.
-fn sooner(a: RefRow, b: RefRow, keys: Vec<(RefKey, bool)>) -> std.Ordering {
+@derive(Copy)
+struct PlanEntry { idx: u64, stamps: SortStamps }
+
+/// Order two lightweight entries without allocating `RefRow` strings.
+fn sooner_entry(a: PlanEntry, b: PlanEntry, all: Vec<bgit.refs.Named>, keys: Vec<(RefKey, bool)>) -> std.Ordering {
+    let na = all[a.idx]
+    let nb = all[b.idx]
     for (key, down) in keys {
         let turn = match key {
-            .Name => std.text.cmp(a.name, b.name)
-            .Id => std.text.cmp(a.oid.hex(), b.oid.hex())
-            .Author => std.Ord.cmp(a.told.author.at, b.told.author.at)
-            .Committer => std.Ord.cmp(a.told.committer.at, b.told.committer.at)
-            .Tagger => std.Ord.cmp(a.told.tagger.at, b.told.tagger.at)
-            .Creator => std.Ord.cmp(a.told.creator().at, b.told.creator().at)
+            .Name => std.text.cmp(na.name, nb.name)
+            .Id => std.Ord.cmp(na.oid, nb.oid)
+            .Author => std.Ord.cmp(a.stamps.author_at, b.stamps.author_at)
+            .Committer => std.Ord.cmp(a.stamps.committer_at, b.stamps.committer_at)
+            .Tagger => std.Ord.cmp(a.stamps.tagger_at, b.stamps.tagger_at)
+            .Creator => std.Ord.cmp(a.stamps.creator_at(), b.stamps.creator_at())
         }
         if !(turn is .Equal) { return if !down { turn } else if turn is .Less { .Greater } else { .Less } }
     }
-    std.text.cmp(a.name, b.name)
+    std.text.cmp(na.name, nb.name)
+}
+
+/// Prepared `for-each-ref` plan: keeps only ref indices and compact timestamps so callers can stream rows one by one.
+pub struct RefPlan {
+    all: Vec<bgit.refs.Named>
+    entries: Vec<PlanEntry>
+    has_stamps: bool
+    head: str
+    least: u64
+    q: RefQuery
+}
+
+pub fn RefPlan.len(p: RefPlan) -> u64 { p.entries.len() }
+
+pub fn RefPlan.default_abbrev(p: RefPlan) -> u64 { p.least }
+
+/// Plan a `for-each-ref` query without materializing all `RefRow` objects in memory.
+pub fn Repo.ref_plan(mut r: Repo, q: RefQuery) -> RefPlan needs { std.sys.Fs } fails { GitError } {
+    if q.track { begin(mut r)? } else { let _ = objects(mut r)? }
+    let fuel: u64 = 100000000
+    let all = r.refs.all("refs")?
+    let entries: Vec<PlanEntry> = []
+    for i in 0..all.len() {
+        if wanted(all[i].name, q.patterns, mut fuel)? { entries.push(PlanEntry { idx: i, stamps: SortStamps {} }) }
+    }
+    let by_date = q.sort.any { k => k.0 != .Name && k.0 != .Id }
+    if by_date {
+        let buf: Vec<u8> = []
+        for i in 0..entries.len() {
+            let n = all[entries[i].idx]
+            let kind = r.store.kind_of(n.oid)?
+            if kind == 0 { fail corrupt("${n.name} names an object that is missing") }
+            if kind == bgit.odb.COMMIT || kind == bgit.odb.TAG {
+                let got = r.store.read_uncached(n.oid, mut buf)?
+                if got == 0 { fail corrupt("${n.name} names an object that is missing") }
+                entries[i].stamps = object_stamps(got, buf)
+            } else {
+                entries[i].stamps = SortStamps { kind }
+            }
+        }
+    }
+    let plain_asc = q.sort.len() == 0 || (q.sort.len() == 1 && q.sort[0].0 == .Name && !q.sort[0].1)
+    let plain_desc = q.sort.len() == 1 && q.sort[0].0 == .Name && q.sort[0].1
+    if plain_desc {
+        let lo: u64 = 0
+        let hi = entries.len()
+        while lo + 1 < hi {
+            hi -= 1
+            let tmp = entries[lo]
+            entries[lo] = entries[hi]
+            entries[hi] = tmp
+            lo += 1
+        }
+    } else if !plain_asc {
+        entries.sort_by { x, y => sooner_entry(x, y, all, q.sort) }
+    }
+    if q.limit > 0 && entries.len() > q.limit { entries.truncate(q.limit) }
+    let least = if q.id || q.parents { std.num.clamp(q.least ?? digits_for(r.store.packed_count()?), 4, 40) } else { 0 }
+    let head: str = r.refs.head()?.branch ?? ""
+    RefPlan { all, entries, has_stamps: by_date, head, least, q: q.clone() }
+}
+
+/// Materialize one row of a `RefPlan`, reusing `buf` for object reads without populating the object cache.
+pub fn Repo.ref_at(mut r: Repo, p: RefPlan, pos: u64, mut buf: Vec<u8>) -> RefRow needs { std.sys.Fs } fails { GitError } {
+    let e = p.entries[pos]
+    let n = p.all[e.idx]
+    let name = n.name.clone()
+    let row = RefRow { name: name.clone(), oid: n.oid }
+    if p.has_stamps {
+        let kind = e.stamps.kind
+        row.kind = bgit.odb.kind_name(kind).clone()
+        if p.q.told || p.q.parents {
+            if p.q.dates_only && !p.q.parents {
+                row.told = stamps_told(e.stamps)
+            } else if kind == bgit.odb.COMMIT || kind == bgit.odb.TAG {
+                let got = r.store.read_uncached(n.oid, mut buf)?
+                if got == 0 { fail corrupt("$name names an object that is missing") }
+                row.told = told_by(got, buf)
+            }
+        }
+    } else if p.q.told || p.q.parents {
+        let kind = r.store.kind_of(n.oid)?
+        if kind == 0 { fail corrupt("$name names an object that is missing") }
+        row.kind = bgit.odb.kind_name(kind).clone()
+        if kind == bgit.odb.COMMIT || kind == bgit.odb.TAG {
+            let got = r.store.read_uncached(n.oid, mut buf)?
+            if got == 0 { fail corrupt("$name names an object that is missing") }
+            row.told = if p.q.dates_only && !p.q.parents { stamps_told(object_stamps(got, buf)) } else { told_by(got, buf) }
+        }
+    } else if p.q.kind {
+        let kind = r.store.kind_of(n.oid)?
+        if kind == 0 { fail corrupt("$name names an object that is missing") }
+        row.kind = bgit.odb.kind_name(kind).clone()
+    }
+    if p.q.short { row.short = r.refs.shorten_known(name, p.q.strict, p.all)? }
+    if p.q.id { row.id = abbreviate(mut r, n.oid, .Some(p.least))? }
+    row.current = name == p.head
+    if (p.q.upstream || p.q.track) && name.starts_with("refs/heads/") {
+        if followed(r.conf, name[11..].clone()) is .Some(to) {
+            if bgit.refs.valid(to) {
+                row.upstream = r.refs.shorten_known(to, p.q.strict, p.all)?
+                row.upstream_full = to.clone()
+                if p.q.track {
+                    row.track = .Gone
+                    if r.refs.get(to)? is .Some(theirs) {
+                        let (ahead, behind) = r.graph.apart(mut r.store, n.oid, theirs)?
+                        row.track = .Apart { ahead, behind }
+                    }
+                }
+            }
+        }
+    }
+    row
 }
 
 /// `git for-each-ref`, sorted by name unless `sort` says otherwise.
 pub fn Repo.ref_rows(mut r: Repo, q: RefQuery) -> Vec<RefRow> needs { std.sys.Fs } fails { GitError } {
-    if q.track { begin(mut r)? } else { let _ = objects(mut r)? }
-    let fuel: u64 = 100000000
-    let out: Vec<RefRow> = []
-    for n in r.refs.all("refs")? { if wanted(n.name, q.patterns, mut fuel)? { out.push(RefRow { name: n.name.clone(), oid: n.oid }) } }
-    let by_date = q.sort.any { k => k.0 != .Name && k.0 != .Id }
-    if by_date { for i in 0..out.len() { ask_object(mut r, mut out[i])? } }
-    if q.sort.len() > 0 { out.sort_by { x, y => sooner(x, y, q.sort) } }
-    if q.limit > 0 && out.len() > q.limit { out.truncate(q.limit) }
-    let least = if q.id { q.least ?? digits_for(r.store.packed_count()?) } else { 0 }
-    let head: str = r.refs.head()?.branch ?? ""
-    for i in 0..out.len() {
-        let name = out[i].name.clone()
-        if !by_date && (q.kind || q.told) { ask_object(mut r, mut out[i])? }
-        if q.short { out[i].short = r.short_ref(name, q.strict)? }
-        if q.id { out[i].id = abbreviate(mut r, out[i].oid, .Some(least))? }
-        out[i].current = name == head
-        if !(q.upstream || q.track) || !name.starts_with("refs/heads/") { continue }
-        let .Some(to) = followed(r.conf, name[11..].clone()) else { continue }
-        if !bgit.refs.valid(to) { continue }
-        out[i].upstream = r.short_ref(to, q.strict)?
-        out[i].upstream_full = to.clone()
-        if !q.track { continue }
-        out[i].track = .Gone
-        if r.refs.get(to)? is .Some(theirs) { let (ahead, behind) = r.graph.apart(mut r.store, out[i].oid, theirs)?; out[i].track = .Apart { ahead, behind } }
-    }
+    let p = r.ref_plan(q)?
+    let out: Vec<RefRow> = Vec.with_capacity(p.len())
+    let buf: Vec<u8> = []
+    for i in 0..p.len() { out.push(r.ref_at(p, i, mut buf)?) }
     out
-}
-
-/// Fill what stands in the object of a ref.
-fn ask_object(mut r: Repo, mut row: RefRow) needs { std.sys.Fs } fails { GitError } {
-    let b: Vec<u8> = []
-    let kind = r.store.read(row.oid, mut b)?
-    if kind == 0 { fail corrupt("${row.name} names an object that is missing") }
-    row.kind = bgit.odb.kind_name(kind).clone()
-    row.told = told_by(kind, b)
 }
 
 // ---- the index ------------------------------------------------------------------------------------------------------------------
@@ -313,9 +493,15 @@ test "patterns for refs" {
 
 test "what an object tells for-each-ref" {
     let a: str = "0123456789abcdef0123456789abcdef01234567"
-    let c = told_by(bgit.odb.COMMIT, "tree $a\nauthor A B <a@b> 5 +0000\ncommitter C <c@d> 1700000000 +0130\n\n\none\r\ntwo\n\nbody\n")
+    let b: str = "1123456789abcdef0123456789abcdef01234567"
+    let raw: str = "tree $a\nparent $a\nparent $b\nauthor A B <a@b> 5 +0000\ncommitter C <c@d> 1700000000 +0130\n\n\none\r\ntwo\n\nbody\n"
+    let c = told_by(bgit.odb.COMMIT, raw)
     assert c.subject == "one two" && c.author.name == "A B" && c.committer.at == 1700000000 && c.tagger.at == 0 && c.creator().at == 1700000000
+    assert c.parents.len() == 2 && c.parents[0].hex() == a && c.parents[1].hex() == b
+    let st = object_stamps(bgit.odb.COMMIT, raw)
+    let st_t = stamps_told(st)
+    assert st_t.author.at == c.author.at && st_t.author.date == c.author.date && st_t.committer.at == c.committer.at && st_t.committer.date == c.committer.date
     let t = told_by(bgit.odb.TAG, "object $a\ntype commit\ntag v\ntagger T <t@u> 7 +0000\n\nsub\n-----BEGIN PGP SIGNATURE-----\nx\n")
-    assert t.subject == "sub" && t.tagger.name == "T" && t.creator().at == 7 && t.author.name == ""
+    assert t.subject == "sub" && t.tagger.name == "T" && t.creator().at == 7 && t.author.name == "" && t.parents.len() == 0
     assert told_by(bgit.odb.BLOB, "tree\n\nx").subject == ""
 }

@@ -362,6 +362,12 @@ awk '{ id[NR] = $1 } END { for (i = 1; i <= 50000; i++) printf "%s refs/heads/t/
         if r.refs("refs")?.len() != 50000 { fail bgit.corrupt("a deleted ref is still there") }
     } catch { bgit.GitError { message, .. } => fail bgit.cli.lab.broken(message) }
     bgit.cli.lab.same(l, "many", "git show-ref", ["refs"])?
+    let fer1_want = bgit.cli.lab.sh(l, "git -C many for-each-ref --count=25", [])?
+    let (c1, fer1_got, e1) = bgit.cli.lab.tool(l, "many", ["for-each-ref", "--count=25"])?
+    need(c1 == 0 && e1 == "" && fer1_got == fer1_want, "many_refs for-each-ref --count=25 mismatch (code=$c1 err=$e1)")?
+    let fer2_want = bgit.cli.lab.sh(l, "git -C many for-each-ref --sort=-committerdate --count=25 --format='%(objectname:short) %(parent:short) %(committerdate:short) %(refname:short)'", [])?
+    let (c2, fer2_got, e2) = bgit.cli.lab.tool(l, "many", ["for-each-ref", "--sort=-committerdate", "--count=25", "--format=%(objectname:short) %(parent:short) %(committerdate:short) %(refname:short)"])?
+    need(c2 == 0 && e2 == "" && fer2_got == fer2_want, "many_refs sorted for-each-ref mismatch (code=$c2 err=$e2)")?
     bgit.cli.lab.same(l, "many", LOG, ["log"])?
     lines
 }

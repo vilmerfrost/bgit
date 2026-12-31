@@ -12,6 +12,11 @@ pub struct Output {
     pub missed: bool = false
 }
 
+fn has_range_dots(w: str) -> bool {
+    let cut = w.find(":") ?? w.len()
+    w[..cut].contains("..")
+}
+
 /// The two sides that `diff` and its like compare.
 fn range(a: Args) -> bgit.Range fails { bgit.GitError } {
     let n = a.words.len() - 1
@@ -21,13 +26,19 @@ fn range(a: Args) -> bgit.Range fails { bgit.GitError } {
         fail bgit.bad_args("--cached takes at most one revision")
     }
     if n == 0 { return .Checkout }
-    if n == 2 { return .Between { from: a.words[1].clone(), to: a.words[2].clone() } }
+    if n == 2 {
+        if a.words[0] != "log" && (has_range_dots(a.words[1]) || has_range_dots(a.words[2])) {
+            fail bgit.bad_args("expected two revisions, not a range")
+        }
+        return .Between { from: a.words[1].clone(), to: a.words[2].clone() }
+    }
     if n > 2 { fail bgit.bad_args("unexpected third revision \"${a.words[3]}\". Put paths behind --") }
     let w = a.words[1].clone()
     let at = w.find("..") ?? return .Since { rev: w }
     let three = w[at..].starts_with("...")
     let rest: str = w[at + (if three { 3 } else { 2 })..].clone()
-    if at == 0 && rest.len() == 0 { fail bgit.bad_args("\"$w\" is not a revision range") }
+    if rest.starts_with(".") || rest.contains("..") { fail bgit.bad_args("\"$w\" is not a revision range") }
+    if !three && at == 0 && rest.len() == 0 { fail bgit.bad_args("\"$w\" is not a revision range") }
     let from: str = if at == 0 { "HEAD" } else { w[..at].clone() }
     let to: str = if rest.len() == 0 { "HEAD" } else { rest }
     if three { .Fork { from, to } } else { .Between { from, to } }
@@ -40,7 +51,7 @@ fn words(a: Args, least: u64, most: u64) fails { bgit.GitError } {
 }
 
 @derive(Copy)
-struct StatusStyle { relative: bool = true, open: bool = false, cli: bool = false, color: bool = false }
+struct StatusStyle { relative: bool = true, open: bool = false, cli: bool = false, color: bool = false, abbrev: Option<u64> = .None }
 
 fn status_branch(a: Args) -> bool {
     a.json || a.has("--branch") || !(a.has("--porcelain") || a.has("--short") || a.has("--null"))
@@ -156,7 +167,7 @@ fn answer(mut r: bgit.Repo, a: Args, style: StatusStyle) -> Output needs { std.s
             else { bgit.render.status_lines(s, f, mut out) }
         }
     } else if cmd == "log" {
-        log(mut r, a, style.cli, mut w, mut out)?
+        log(mut r, a, style, mut w, mut out)?
     } else if cmd == "show" {
         words(a, 0, 1)?
         let what: str = if a.words.len() > 1 { a.words[1].clone() } else { "HEAD" }
@@ -174,7 +185,7 @@ fn answer(mut r: bgit.Repo, a: Args, style: StatusStyle) -> Output needs { std.s
                 if a.names || a.has("--name-status") { s.files = .Some(r.changed_files(single, a.paths)?) }
                 bgit.render.show_json(s, mut w)
             }
-            else { show_commit(mut r, s, a, style.open, mut out)? }
+            else { show_commit(mut r, s, a, style, mut out)? }
         }
     } else if cmd == "diff" && a.has("--quiet") { return diff_quiet(mut r, a)? }
     else if cmd == "diff" && a.has("--check") {
@@ -305,6 +316,7 @@ fn checked(input: Args, settings: str) -> Output needs { std.sys.Env, std.sys.Fs
     let style = if a.words[0] == "status" { status_style(r, a)? }
         else if !a.json && !a.has("--quiet") && a.has("--stat") && (a.words[0] == "diff-stat" || a.words[0] == "show") { StatusStyle { open: open_stat(r, a.words[0])? } }
         else { StatusStyle {} }
+    if !a.json && (a.words[0] == "log" || a.words[0] == "show") { style.abbrev = digits(r)? }
     style.cli = true
     answer(mut r, a, style)?
 }
@@ -623,12 +635,12 @@ test "MemFs: diff --no-patch validates revisions before returning empty output" 
             for w in bad.split(" ") { argv.push(w.clone()) }
             assert try { let _ = ask(parse(argv)?, "")?; false } catch { bgit.GitError { code, .. } => code == .NotFound }
         }
-        for bad in ["-s .. --", "--no-patch .. --", "-s --exit-code .. --", "-s ... --", "--no-patch ... --", "-s --exit-code ... --"] {
+        for bad in ["-s .. --", "--no-patch .. --", "-s --exit-code .. --", "-s .... --", "-s HEAD....HEAD --", "-s HEAD..HEAD..HEAD --", "-s HEAD...HEAD HEAD --", "-s --cached ... --"] {
             let argv: Vec<str> = ["-C", "/r", "diff"]
             for w in bad.split(" ") { argv.push(w.clone()) }
             assert try { let _ = ask(parse(argv)?, "")?; false } catch { bgit.GitError { code, .. } => code == .BadArgs }
         }
-        for same_rev in ["-s HEAD.. --", "-s ..HEAD --", "-s HEAD... --", "-s ...HEAD --"] {
+        for same_rev in ["-s ... --", "--no-patch ... --", "-s --exit-code ... --", "-s HEAD.. --", "-s ..HEAD --", "-s HEAD... --", "-s ...HEAD --"] {
             let argv: Vec<str> = ["-C", "/r", "diff"]
             for w in same_rev.split(" ") { argv.push(w.clone()) }
             let res = ask(parse(argv)?, "")?
@@ -645,10 +657,12 @@ test "MemFs: diff --no-patch validates revisions before returning empty output" 
     }
 }
 
-test "range rejects empty endpoints and preserves single-sided ranges" {
-    for bad in ["..", "..."] {
+test "range matches Git on bare triple-dot, rejects invalid dot ranges, and preserves single-sided ranges" {
+    for bad in ["..", "....", "HEAD....HEAD", "a..b..c"] {
         assert try { let _ = range(parse(["diff", bad.clone(), "--"])?)?; false } catch { bgit.GitError { code, .. } => code == .BadArgs }
     }
+    assert try { let _ = range(parse(["diff", "main...side", "HEAD", "--"])?)?; false } catch { bgit.GitError { code, .. } => code == .BadArgs }
+    assert match range(parse(["diff", "...", "--"])?)? { .Fork { from, to } => from == "HEAD" && to == "HEAD", _ => false }
     assert match range(parse(["diff", "HEAD..", "--"])?)? { .Between { from, to } => from == "HEAD" && to == "HEAD", _ => false }
     assert match range(parse(["diff", "..HEAD", "--"])?)? { .Between { from, to } => from == "HEAD" && to == "HEAD", _ => false }
     assert match range(parse(["diff", "HEAD~1..", "--"])?)? { .Between { from, to } => from == "HEAD~1" && to == "HEAD", _ => false }

@@ -211,12 +211,23 @@ pub fn Repo.short_id(mut r: Repo, o: bgit.util.Oid, least: Option<u64>) -> str n
     abbreviate(mut r, o, least)?
 }
 
+/// Abbreviate an id using a caller-supplied minimum length without re-scanning objects or counting packs.
+pub fn Repo.abbreviate_with(mut r: Repo, o: bgit.util.Oid, least: u64) -> str needs { std.sys.Fs } fails { GitError } {
+    abbreviate(mut r, o, .Some(least))?
+}
+
 /// Abbreviate a log against a single snapshot of the object store.
 pub fn Repo.log_ids(mut r: Repo, log: Log) -> Vec<str> needs { std.sys.Fs } fails { GitError } {
     let least = digits_for(r.store.packed_count()?)
     let ids: Vec<str> = []
     for c in log.commits { ids.push(abbreviate(mut r, c.oid, .Some(least))?) }
     ids
+}
+
+/// Default minimum hex length for short ids in this repository (at least 7, scaling with packed object count).
+pub fn Repo.default_abbrev(mut r: Repo, least: Option<u64>) -> u64 needs { std.sys.Fs } fails { GitError } {
+    let _ = objects(mut r)?
+    std.num.clamp(least ?? digits_for(r.store.packed_count()?), 4, 40)
 }
 
 fn abbreviate(mut r: Repo, o: bgit.util.Oid, least: Option<u64>) -> str needs { std.sys.Fs } fails { GitError } {

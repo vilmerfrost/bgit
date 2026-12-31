@@ -508,10 +508,10 @@ One line for each ref. A pattern is a full name, a folder of refs, or holds wild
   --sort <key>        refname (the default), objectname, authordate, committerdate, taggerdate or creatordate; with
                       - before it the other way round. It may repeat: the last one counts most
 
-Fields: refname, refname:short, objectname, objectname:short, objecttype, HEAD (a star for the current branch),
-upstream, upstream:short, upstream:track, upstream:trackshort, subject, authorname, authoremail, committername,
-committeremail, taggername, taggeremail, and the four dates, also with :iso8601, :iso-strict, :short, :unix or :raw.
-refname and upstream take :lstrip=<n>.
+Fields: refname, refname:short, objectname, objectname:short[=<n>], objecttype, parent, parent:short[=<n>],
+HEAD (a star for the current branch), upstream, upstream:short, upstream:track, upstream:trackshort, subject,
+authorname, authoremail, committername, committeremail, taggername, taggeremail, and the four dates, also with
+:iso8601, :iso-strict, :short, :unix or :raw. refname and upstream take :lstrip=<n>.
 
 JSON: refs[{refname,short,sha,type,upstream,current,subject,date}], count
 Example: bgit for-each-ref --sort=-committerdate --format='%(refname:short) %(upstream:track)' refs/heads
@@ -521,9 +521,9 @@ Example: bgit for-each-ref --sort=-committerdate --format='%(refname:short) %(up
 The ref that a symbolic ref such as HEAD names, also before the first commit. It never writes.
 
   --short       without refs/heads/ or refs/remotes/
-  -q, --quiet   exit code 1 without a word when it is not symbolic, as with a detached HEAD (else 128)
+  -q, --quiet   exit code 1 without text when it is not symbolic, as with a detached HEAD (else 128; --json emits an error object)
 
-JSON: name, target
+JSON: name, target (or error on miss)
 Example: bgit symbolic-ref --short HEAD
 " },
     Command { name: "call", flags: "", example: "bgit call log '[\".\",\"HEAD\",5]'", help: "bgit call <function> <json>

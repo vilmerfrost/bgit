@@ -32,11 +32,21 @@ pub fn tag(t: bgit.commit.Tag, include_date: bool, mut out: std.bytes.Bytes) {
 
 /// Render placeholders in one pass so a percent sign in a commit message stays literal.
 pub fn pretty(oid: bgit.util.Oid, short: str, parents: Vec<bgit.util.Oid>, c: bgit.commit.Shown, format: Option<str>, mut out: std.bytes.Bytes) fails { bgit.GitError } {
+    pretty_with(oid, short, parents, [], c, format, mut out)?
+}
+
+/// Render a commit header/format using caller-supplied abbreviated parent ids (matching Git's `core.abbrev` scaling).
+pub fn pretty_with(oid: bgit.util.Oid, short: str, parents: Vec<bgit.util.Oid>, short_parents: Vec<str>, c: bgit.commit.Shown, format: Option<str>, mut out: std.bytes.Bytes) fails { bgit.GitError } {
+    let fallback_len = std.num.clamp(short.len(), 7, 40)
     let .Some(fmt) = format else {
         out.push_str("commit ${oid.hex()}\n")
         if parents.len() > 1 {
             out.push_str("Merge:")
-            for p in parents { out.push_str(" ${p.hex()[..7]}") }
+            for j in 0..parents.len() {
+                out.push_byte(' ')
+                if j < short_parents.len() && short_parents[j].len() > 0 { out.push_str(short_parents[j]) }
+                else { out.push_str(parents[j].hex()[..fallback_len]) }
+            }
             out.push_byte('\n')
         }
         out.push_str("Author: ${c.author.name} <${c.author.email}>\nDate:   ${author_date(c.author)}\n\n")
@@ -67,6 +77,13 @@ pub fn pretty(oid: bgit.util.Oid, short: str, parents: Vec<bgit.util.Oid>, c: bg
             'n' => out.push_byte('\n')
             '%' => out.push_byte('%')
             'P' => { for j in 0..parents.len() { if j != 0 { out.push_byte(' ') }; parents[j].push_hex(mut out) } }
+            'p' => {
+                for j in 0..parents.len() {
+                    if j != 0 { out.push_byte(' ') }
+                    if j < short_parents.len() && short_parents[j].len() > 0 { out.push_str(short_parents[j]) }
+                    else { out.push_str(parents[j].hex()[..fallback_len]) }
+                }
+            }
             _ => fail bgit.bad_args("unsupported --format placeholder")
         }
         i += 1
@@ -88,4 +105,20 @@ test "annotated tag headers match Git medium and custom formats" {
     let custom = std.bytes.Bytes.new()
     tag(t, false, mut custom)
     assert bgit.util.text(custom) == "tag v1.0\nTagger: Tagger Two <t@e>\n\nRelease v1.0\n"
+}
+
+test "merge parent abbreviations follow supplied short ids and scale with short length" {
+    let p1 = bgit.odb.EMPTY_TREE
+    let p2 = bgit.odb.EMPTY_BLOB
+    let who = bgit.commit.Person { name: "Dev", email: "d@e", at: 1700000000, date: "2023-11-14T22:13:20Z" }
+    let shown = bgit.commit.Shown { author: who.clone(), committer: who, subject: "merge", message: "merge\n" }
+    let out = std.bytes.Bytes.new()
+    pretty_with(p1, p1.hex()[..9].clone(), [p1, p2], [p1.hex()[..9].clone(), p2.hex()[..9].clone()], shown, .None, mut out)?
+    assert bgit.util.text(out).contains("Merge: ${p1.hex()[..9]} ${p2.hex()[..9]}\n")
+    let fmt = std.bytes.Bytes.new()
+    pretty_with(p1, p1.hex()[..9].clone(), [p1, p2], [p1.hex()[..9].clone(), p2.hex()[..10].clone()], shown, .Some("%h|%p"), mut fmt)?
+    assert bgit.util.text(fmt) == "${p1.hex()[..9]}|${p1.hex()[..9]} ${p2.hex()[..10]}\n"
+    let scaled = std.bytes.Bytes.new()
+    pretty(p1, p1.hex()[..9].clone(), [p1, p2], shown, .None, mut scaled)?
+    assert bgit.util.text(scaled).contains("Merge: ${p1.hex()[..9]} ${p2.hex()[..9]}\n")
 }

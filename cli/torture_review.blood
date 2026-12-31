@@ -188,18 +188,21 @@ same diff -s --exit-code HEAD~1.. --
 same diff -s --exit-code ..HEAD~1 --
 same diff -s HEAD... --
 same diff -s ...HEAD --
+same diff -s ... --
+same diff ... --
+same diff -s --exit-code ... --
+same diff -s side...HEAD -- d/a
+same diff side...HEAD -- d/a
 for bad in "-s missing --" "--no-patch missing --" "-s missing..HEAD" "-s HEAD..missing" "-s missing...HEAD" "-s HEAD...missing" "-s --cached missing --" "-s missing"; do
     g=0; git diff $bad >../go 2>../ge || g=$?
     c=0; "$BGIT" diff $bad >../o 2>../e || c=$?
     test "$g" = 128 && test "$c" = 2 && test ! -s ../o && test -s ../e || { echo "expected git=128 and clean exit-2 fallback for diff $bad (got git=$g bgit=$c)" >&2; exit 1; }
 done
-for bad in "-s .. --" "--no-patch .. --" "-s --exit-code .. --"; do
+for bad in "-s .. --" "--no-patch .. --" "-s --exit-code .. --" "-s .... --" "-s HEAD....HEAD --" "-s side...HEAD HEAD --" "-s --cached ... --"; do
     g=0; git diff $bad >../go 2>../ge || g=$?
     c=0; "$BGIT" diff $bad >../o 2>../e || c=$?
     test "$g" != 0 && test "$c" = 2 && test ! -s ../o && test -s ../e || { echo "expected git!=0 and clean exit-2 fallback for diff $bad (got git=$g bgit=$c)" >&2; exit 1; }
 done
-c=0; "$BGIT" diff -s ... -- >../o 2>../e || c=$?
-test "$c" = 2 && test ! -s ../o && test -s ../e || { echo "expected clean exit-2 fallback for diff -s ... -- (got $c)" >&2; exit 1; }
 printf 'a\000b' >bin
 : >empty
 i=0
@@ -297,6 +300,15 @@ same show v1.0 -- 'café.txt'
 same show v1.0 -- nosuch
 same show v2.0 -- nosuch
 same show --format=%s v1.0 -- nosuch
+git merge -q --no-ff -m 'merge side for abbrev parity' side
+for ab in 7 9 10; do
+    git config core.abbrev "$ab"
+    same show -s HEAD
+    same log -n 2
+    same show -s --format='%h %p' HEAD
+    same for-each-ref '--format=%(objectname:short) %(parent:short) %(refname)' refs/heads
+done
+git config --unset core.abbrev
 "$BGIT" commit --help | grep -q -- --expected-tree
 "$BGIT" remote nonsense 2>../err && exit 1
 grep -q 'Try: bgit remote --help' ../err

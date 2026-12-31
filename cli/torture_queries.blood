@@ -161,6 +161,7 @@ refs/heads/main refs/heads
 --format=%(refname)
 --format=%(refname:short)
 --format=%(objectname:short)|%(objecttype)
+--format=%(objectname:short=5)|%(parent)|%(parent:short)|%(parent:short=5)
 --format=%(refname:short)>%(upstream:short) refs/heads
 --format=%%%41%zz%(objectname)%
 --format=x
@@ -260,7 +261,7 @@ git config --local --unset branch.main.remote; git config --global branch.main.r
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=branch.main.remote GIT_CONFIG_VALUE_0=globo; check"#, [])?
     let _ = bgit.cli.lab.sh(l, REFS, [])?
     let asked = asked_same(l, "$TELL$ASK_REFS", "refs and revisions")? + asked_same(l, "$TELL$ASK_REMOTES", "remotes")?
-    let left = left_to_git(l, "n", ["symbolic-ref", "symbolic-ref HEAD refs/heads/topic", "symbolic-ref -d HEAD", "symbolic-ref -m x HEAD refs/heads/topic", "symbolic-ref --no-recurse HEAD", "for-each-ref --format=%(contents)", "for-each-ref --format=%(authorname:mailmap)", "for-each-ref --format=%(refname:rstrip=1)", "for-each-ref --format=%(", "for-each-ref --format=%(objectsize)", "for-each-ref --sort=version:refname",
+    let left = left_to_git(l, "n", ["symbolic-ref", "symbolic-ref HEAD refs/heads/topic", "symbolic-ref -d HEAD", "symbolic-ref -m x HEAD refs/heads/topic", "symbolic-ref --no-recurse HEAD", "for-each-ref --format=%(contents)", "for-each-ref --format=%(authorname:mailmap)", "for-each-ref --format=%(refname:rstrip=1)", "for-each-ref --format=%(", "for-each-ref --format=%(objectsize)", "for-each-ref --format=%(objectname:short=0)", "for-each-ref --format=%(parent:short=abc)", "for-each-ref --sort=version:refname",
         "for-each-ref --sort=-objecttype", "for-each-ref --contains HEAD", "for-each-ref --points-at HEAD", "for-each-ref --shell", "for-each-ref --count=-1", "for-each-ref --stdin", "remote add x y", "remote remove origin", "remote rename origin x", "remote set-url origin x", "remote show origin", "remote prune origin", "remote update", "remote -v show",
         "remote get-url", "remote get-url --all origin", "remote --push", "merge-base --is-ancestor nope main", "merge-base --is-ancestor main", "merge-base --is-ancestor --all main topic", "merge-base --octopus main topic", "merge-base --fork-point main topic", "rev-parse main@{1}", "rev-parse main@{push}", "rev-parse main@{yesterday}", "rev-parse --end-of-options -x", "rev-parse --show-ref-format"])?
     // Global rewrites apply to pushes. Missing remote URLs still fail closed.
@@ -270,6 +271,16 @@ GIT_CONFIG_GLOBAL=$HOME/glob; export GIT_CONFIG_GLOBAL; try remote get-url --pus
     for (words, start) in [("--json symbolic-ref HEAD", "{\"name\":\"HEAD\",\"target\":\"refs/heads/main\"}"), ("--json for-each-ref refs/heads/main", "{\"refs\":[{\"refname\":\"refs/heads/main\",\"short\":\"main\",\"sha\":\""), ("--json remote get-url origin", "{\"name\":\"origin\",\"url\":\"https://example.com/o.git\"}"), ("--json remote", "{\"remotes\":[{\"name\":\"B\",\"fetch\":\"b\",\"push\":[\"b\"]},"), ("--json merge-base --is-ancestor main main", "{\"is_ancestor\":true}")] {
         let (code, out, wrong) = bgit.cli.lab.tool(l, "n", words.split(" "))?
         need(code == 0 && wrong == "" && out.starts_with(start) && out.ends_with("\n") && !out.ends_with("\n\n"), "`$words` says $out$wrong")?
+    }
+    // Detached symbolic-ref with --json always emits structured error JSON (never blank stdout), preserving exit 1 for -q and 128 without -q.
+    for (words, want_code, needle) in [
+        ("symbolic-ref -q HEAD --json", 1u8, "ref HEAD is not a symbolic ref"),
+        ("symbolic-ref --short -q HEAD --json", 1u8, "ref HEAD is not a symbolic ref"),
+        ("symbolic-ref HEAD --json", 128u8, "ref HEAD is not a symbolic ref"),
+        ("symbolic-ref -q a..b --json", 128u8, "No such ref: a..b"),
+    ] {
+        let (code, out, wrong) = bgit.cli.lab.tool(l, "det", words.split(" "))?
+        need(code == want_code && wrong == "" && out.starts_with("{\"error\":{\"code\":\"not_found\",\"message\":\"") && out.contains(needle) && out.ends_with("\n"), "detached `$words` gave code=$code out=$out err=$wrong")?
     }
     "$asked questions in 11 places, as git symbolic-ref, for-each-ref, merge-base, remote and rev-parse; ${left + 5} forms left to git"
 }

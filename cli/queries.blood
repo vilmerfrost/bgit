@@ -25,11 +25,11 @@ fn below(r: bgit.Repo, here: str) -> str needs { std.sys.Fs } fails { bgit.GitEr
 
 // ---- symbolic-ref -----------------------------------------------------------------------------------------------------------------
 
-fn symbolic_miss(a: Args, dead: str) -> Output {
-    if !a.json { return Output { text: std.bytes.Bytes.new(), code: 128, note: "fatal: $dead", missed: true } }
+fn symbolic_miss(a: Args, dead: str, code: u8) -> Output {
+    if !a.json { return Output { text: std.bytes.Bytes.new(), code, note: if code == 1 { "" } else { "fatal: $dead" }, missed: true } }
     let w = bgit.json.writer()
     bgit.render.error_json(bgit.not_found(dead), mut w)
-    Output { text: ended(mut w), code: 128, missed: true }
+    Output { text: ended(mut w), code, missed: true }
 }
 
 fn symbolic_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
@@ -37,12 +37,12 @@ fn symbolic_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgi
     let name: str = a.words[1].clone()
     let (r, _) = placed(a) catch {
         bgit.GitError { code, message } => {
-            if code == .NotFound && message.starts_with("there is no Git repository") { return symbolic_miss(a, NO_REPO) }
+            if code == .NotFound && message.starts_with("there is no Git repository") { return symbolic_miss(a, NO_REPO, 128) }
             fail bgit.GitError { code, message }
         }
     }
     defer bgit.close(move r)
-    let dead: str = match r.symref(name)? {
+    let (dead, code): (str, u8) = match r.symref(name)? {
         .To { name: to } => {
             let text = if a.has("--short") { r.short_ref(to, false)? } else { to }
             if a.json {
@@ -52,10 +52,10 @@ fn symbolic_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgi
             }
             return plain("$text\n", 0)
         }
-        .Plain => { if a.quiet { return Output { text: std.bytes.Bytes.new(), code: 1, missed: true } }; "ref $name is not a symbolic ref" }
-        .Bad => "No such ref: $name"
+        .Plain => ("ref $name is not a symbolic ref", if a.quiet { 1u8 } else { 128u8 })
+        .Bad => ("No such ref: $name", 128u8)
     }
-    symbolic_miss(a, dead)
+    symbolic_miss(a, dead, code)
 }
 
 // ---- remote -----------------------------------------------------------------------------------------------------------------------
@@ -316,5 +316,48 @@ test "symbolic-ref outside repository matches git and marks expected_miss" {
             let _ = symbolic_ref(parse(["-C", "$plain/missing", "symbolic-ref", "HEAD"])?)?
             false
         } catch { bgit.GitError { code, message } => code == .NotFound && message.starts_with("-C names no folder:") }
+    }
+}
+
+test "symbolic-ref -q --json emits structured error JSON on detached and non-symbolic refs" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bgit-symref-det")?
+        defer std.r#test.TempDir.close(move tmp)?
+        let repo = tmp.join("r")?
+        for d in ["$repo/.git/objects/pack", "$repo/.git/refs/heads"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n")?
+        let oid: str = "0123456789abcdef0123456789abcdef01234567"
+        std.sys.write_text("$repo/.git/refs/heads/main", "$oid\n")?
+        std.sys.write_text("$repo/.git/HEAD", "ref: refs/heads/main\n")?
+        // Attached HEAD: -q --json and --short -q --json emit valid target JSON with exit 0.
+        let att = symbolic_ref(parse(["-C", repo.clone(), "symbolic-ref", "-q", "HEAD", "--json"])?)?
+        assert att.code == 0 && !att.missed && att.note == ""
+        let att_v = std.json.Value.parse(bgit.util.text(att.text))?
+        assert att_v.get("name")?.as_str() == Option.Some("HEAD") && att_v.get("target")?.as_str() == Option.Some("refs/heads/main")
+        let att_s = symbolic_ref(parse(["-C", repo.clone(), "symbolic-ref", "--short", "-q", "HEAD", "--json"])?)?
+        assert att_s.code == 0 && std.json.Value.parse(bgit.util.text(att_s.text))?.get("target")?.as_str() == Option.Some("main")
+        // Detached HEAD: plain -q is silent exit 1; -q --json and --short -q --json emit error JSON with exit 1.
+        std.sys.write_text("$repo/.git/HEAD", "$oid\n")?
+        let q_plain = symbolic_ref(parse(["-C", repo.clone(), "symbolic-ref", "-q", "HEAD"])?)?
+        assert q_plain.code == 1 && q_plain.missed && q_plain.text.len() == 0 && q_plain.note == ""
+        for line in ["-q HEAD --json", "--short -q HEAD --json", "-q refs/heads/main --json"] {
+            let argv: Vec<str> = ["-C", repo.clone(), "symbolic-ref"]
+            for w in line.split(" ") { argv.push(w.clone()) }
+            let out = symbolic_ref(parse(argv)?)?
+            assert out.code == 1 && out.missed && out.note == "" && out.text.len() > 0
+            let v = std.json.Value.parse(bgit.util.text(out.text))?
+            let err = v.get("error")?
+            assert err.get("code")?.as_str() == Option.Some("not_found")
+            assert (err.get("message")?.as_str() ?? "").contains("is not a symbolic ref")
+        }
+        // Non--q detached HEAD --json and invalid ref --json stay exit 128 with consistent error JSON.
+        for (line, needle) in [("HEAD --json", "is not a symbolic ref"), ("-q a..b --json", "No such ref: a..b")] {
+            let argv: Vec<str> = ["-C", repo.clone(), "symbolic-ref"]
+            for w in line.split(" ") { argv.push(w.clone()) }
+            let out = symbolic_ref(parse(argv)?)?
+            assert out.code == 128 && out.missed && out.note == "" && out.text.len() > 0
+            let v = std.json.Value.parse(bgit.util.text(out.text))?
+            assert (v.get("error")?.get("message")?.as_str() ?? "").contains(needle)
+        }
     }
 }
