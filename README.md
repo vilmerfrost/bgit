@@ -436,7 +436,7 @@ All functions say `needs { std.sys.Fs } fails { bgit.GitError }`, unless a line 
 | `r.ref_names(name) -> Vec<str>`, `r.short_ref(full, strict) -> str`, `r.whereabouts(path) -> Where` | full and short ref names; where a folder lies in the repository |
 | `r.log(LogOptions { tip, base, second, symmetric, paths, limit }) -> Log` | commits, the newest first |
 | `r.log_where(log, LogFilter { pickaxe, symbol }, says) -> Log` | only commits that change how often a text stands there, or a symbol, and whose message `says` accepts |
-| `r.log_lines(log, lines, path) -> Log` | the history of some lines; `LogEntry.path` and `.patch` |
+| `r.log_lines(log, lines, path) -> Log`, `r.log_lines_with(log, lines, path, abbrev) -> Log` | the history of some lines; `LogEntry.path` and `.patch` with optional `core.abbrev` |
 | `r.hunks(range, paths) -> HunkIndex` | `files` with their `hunks` and `symbols`; `totals()`, and `fingerprint()` for a cursor |
 | `r.lane(base, head, paths, limit) -> Lane` | commits, distances and hunks of a branch since the merge base |
 | `r.trial_merge(ours, theirs, unrelated) -> Trial` | a merge in memory with the lines in dispute |
@@ -448,7 +448,7 @@ All functions say `needs { std.sys.Fs } fails { bgit.GitError }`, unless a line 
 | `r.show_paths(rev, paths, include_patch)`, `r.commit_text(oid)`, `render.pretty` | selected commit, raw message and formatting |
 | `r.show(rev) -> Shown`, `r.show_file(rev, path) -> File` | a commit with its patch; a file |
 | `r.diff(range, paths) -> Diff`, `r.diff_stat(range, paths) -> DiffStat`, `r.changed_files(range, paths) -> Vec<Changed>` | patch text; counts; names |
-| `r.diff_check(range, paths)`, `r.patch_for(range, paths, short)`, `render.graph` | diagnostics, optional short patch ids and visual stats |
+| `r.diff_check(range, paths)`, `r.patch_for(range, paths, short)`, `r.patch_with(range, paths, short, abbrev)`, `render.graph` | diagnostics, optional short patch ids (respecting `core.abbrev`) and visual stats |
 | `Range`: `.Checkout`, `.Staged`, `.Cached { rev }`, `.Single { rev }`, `.Since { rev }`, `.Between { from, to }`, `.Fork { from, to }` | the two sides |
 | `r.status(StatusOptions { paths, untracked, submodules, manifest }) -> Status` | branch, upstream, changes, untracked files, separate additions and deletions. Set `manifest: true` for staged modes, tree and withheld paths. `Status.is_clean()` |
 | `render.status_lines(s, StatusFormat { branch, nul, open, color }, mut out)` | optional header, NUL termination and unescaped non-ASCII bytes. `status_text` and `status_nul` keep the header |

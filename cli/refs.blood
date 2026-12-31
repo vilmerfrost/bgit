@@ -193,11 +193,11 @@ fn for_each_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgi
         short, id, kind, told, parents, dates_only: !text_fields && !parents,
         upstream: up, track: asks(parts, ["upstream:track"]),
     }
-    let (r, _) = placed(a)?
+    let (r, _, abbrev) = placed_abbrev(a)?
     defer bgit.close(move r)
     if up { check_tracking(settled(r, "the upstream", { k => tracking_key(k) })?, r.conf.entries)? }
     if short || up { q.strict = wary(r)? }
-    if id || parents { q.least = digits(r)? }
+    if id || parents { q.least = abbrev }
     let plan = r.ref_plan(q)?
     let n = plan.len()
     let default_abbrev = plan.default_abbrev()

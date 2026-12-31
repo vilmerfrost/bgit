@@ -63,7 +63,8 @@ fn status_style(r: bgit.Repo, a: Args) -> StatusStyle needs { std.sys.Env, std.s
     let color: str = "auto"
     let own: Option<str> = .None
     let custom_color = false
-    let list = settled(r, "status", { k => tracking_key(k) || k.starts_with("status.") || k.starts_with("color.") || k == "diff.renames" || k == "core.quotepath" })?
+    let list = settled(r, "status", { k => tracking_key(k) || k.starts_with("status.") || k.starts_with("color.") || k == "diff.renames" || k == "core.quotepath" || k == "core.abbrev" })?
+    style.abbrev = digits_from(list)?
     if status_branch(a) { check_tracking(list, r.conf.entries)? }
     for e in list {
         if e.key == "core.quotepath" && !a.has("--null") && !a.json { style.open = !bgit.config.truth(e)? }
@@ -211,7 +212,7 @@ fn answer(mut r: bgit.Repo, a: Args, style: StatusStyle) -> Output needs { std.s
     } else if cmd == "lane-diff" { return lane_diff(mut r, a)? }
     else if cmd == "trial-merge" { return trial_merge(mut r, a)? }
     else if cmd == "diff" {
-        let d = r.patch_for(range(a)?, a.paths, style.cli && !a.json && !a.has("--full-index"))?
+        let d = r.patch_with(range(a)?, a.paths, style.cli && !a.json && !a.has("--full-index"), style.abbrev)?
         if a.has("--exit-code") && (d.patch.len() > 0 || d.withheld.len() > 0) { code = 1 }
         if a.json { bgit.render.diff_json(d, mut w); w.b.push_byte('\n'); return Output { text: std.mem.take(mut w.b), code, missed: code == 1 } }
         bgit.render.diff_text(d, mut out)
@@ -284,7 +285,7 @@ fn opened(a: Args, settings: str) -> bgit.Repo needs { std.sys.Fs } fails { bgit
 pub fn ask(a: Args, settings: str) -> Output needs { std.sys.Fs } fails { bgit.GitError } {
     let r = opened(a, settings)?
     defer bgit.close(move r)
-    let style = StatusStyle {}
+    let style = StatusStyle { abbrev: r.conf.abbrev }
     if !a.json && a.has("--stat") && (a.words[0] == "diff-stat" || a.words[0] == "show") {
         for e in r.conf.entries { if e.key == "core.quotepath" { style.open = !bgit.config.truth(e)? } }
     }
@@ -314,9 +315,8 @@ fn checked(input: Args, settings: str) -> Output needs { std.sys.Env, std.sys.Fs
     // The whole checkout is about to be compared.
     if a.paths.len() == 0 && (a.words[0] == "status" || (!a.cached && a.words.len() < 3 && !a.words[a.words.len() - 1].contains("..") && " diff diff-stat changed-files ".contains(" ${a.words[0]} "))) { r.look_ahead()? }
     let style = if a.words[0] == "status" { status_style(r, a)? }
-        else if !a.json && !a.has("--quiet") && a.has("--stat") && (a.words[0] == "diff-stat" || a.words[0] == "show") { StatusStyle { open: open_stat(r, a.words[0])? } }
-        else { StatusStyle {} }
-    if !a.json && (a.words[0] == "log" || a.words[0] == "show") { style.abbrev = digits(r)? }
+        else if !a.json && !a.has("--quiet") && a.has("--stat") && (a.words[0] == "diff-stat" || a.words[0] == "show") { StatusStyle { open: open_stat(r, a.words[0])?, abbrev: digits(r)? } }
+        else { StatusStyle { abbrev: digits(r)? } }
     style.cli = true
     answer(mut r, a, style)?
 }
@@ -410,6 +410,7 @@ fn add(a: Args, from: u64) -> Output needs { std.sys.Env, std.sys.Fs, bgit.Syste
     lone()?
     let r = opened(a, settings())?
     defer bgit.close(move r)
+    let _ = digits(r)?
     let done = r.add(bgit.AddOptions { paths: from_top(a, r.place.top)?, all: a.all, update: a.update, force: a.force, dry_run: a.dry, user: user()? })?
     let out = std.bytes.Bytes.new()
     if a.json {
@@ -449,6 +450,7 @@ fn commit(a: Args, from: u64) -> Output needs { std.sys.Clock, std.sys.Env, std.
     let now = std.sys.Clock.wall().ns / 1000000000
     let r = opened(a, settings())?
     defer bgit.close(move r)
+    let _ = digits(r)?
     let done = r.commit(bgit.CommitOptions {
         message: message_of(a)?, expected_head: a.expected_head.clone(), expected_tree: a.expected_tree.clone(),
         now: bgit.ident.Stamp { at: now.to_u64(), zone: east(now)? / 60 }, amend: a.amend, allow_empty: a.allow_empty, author, env_author: person("AUTHOR")?, committer: person("COMMITTER")?,
@@ -525,10 +527,14 @@ fn next_command(list: Vec<str>, message: str) -> str {
     example(cmd)
 }
 
+fn is_config_fatal(code: bgit.Code, message: str) -> bool { code == .Corrupt && message.contains("'core.abbrev'") }
+
 /// How a failure ends: the message, and for a wrong command line one that works.
 fn failed(list: Vec<str>, code: bgit.Code, message: str) -> (Output, str) {
-    let said = if exit_code(code) == 2 { "$message. Try: ${next_command(list, message)}" } else { message.clone() }
-    let out = Output { text: std.bytes.Bytes.new(), code: exit_code(code) }
+    let config_fatal = is_config_fatal(code, message)
+    let status: u8 = if config_fatal { 128 } else { exit_code(code) }
+    let said = if status == 2 { "$message. Try: ${next_command(list, message)}" } else { message.clone() }
+    let out = Output { text: std.bytes.Bytes.new(), code: status }
     if list.contains("--json") {
         let w = bgit.json.writer()
         bgit.render.error_json(bgit.GitError { code, message: said }, mut w)
@@ -536,6 +542,7 @@ fn failed(list: Vec<str>, code: bgit.Code, message: str) -> (Output, str) {
         out.text = std.mem.take(mut w.b)
         return (out, "")
     }
+    if config_fatal { return (out, "fatal: $said") }
     (out, "bgit: ${code.slug()}: $said")
 }
 
@@ -710,5 +717,76 @@ test "shallow merge commits suppress parents in for-each-ref, show and log" {
             let show_names = ask(parse(["-C", dir.clone(), "show", "--name-only", "--format=", "HEAD"])?, "")?
             assert show_names.code == 0 && bgit.util.text(show_names.text) == "f\n"
         }
+    }
+}
+
+test "core.abbrev validates eagerly with exit 128 and governs patch index lines and format flags" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, HostSystem } {
+        let tmp = std.r#test.TempDir.with_prefix("bgit-abbrev")?
+        defer std.r#test.TempDir.close(move tmp)?
+        let repo = tmp.join("r")?
+        for d in ["$repo/.git/objects/pack", "$repo/.git/refs/heads"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("$repo/.git/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n")?
+        let b1 = write_loose(repo, "blob", "one\n")?
+        let t1_raw = std.bytes.Bytes.new()
+        t1_raw.push_str("100644 notes")
+        t1_raw.push_byte(0)
+        if bgit.util.oid_hex(b1, 0) is .Some(o) { o.push_raw(mut t1_raw) }
+        let t1 = write_loose(repo, "tree", t1_raw)?
+        let c1 = write_loose(repo, "commit", "tree $t1\nauthor A <a@x> 1700000000 +0000\ncommitter C <c@x> 1700000000 +0000\n\nc1\n")?
+        let b2 = write_loose(repo, "blob", "two\n")?
+        let t2_raw = std.bytes.Bytes.new()
+        t2_raw.push_str("100644 notes")
+        t2_raw.push_byte(0)
+        if bgit.util.oid_hex(b2, 0) is .Some(o) { o.push_raw(mut t2_raw) }
+        let t2 = write_loose(repo, "tree", t2_raw)?
+        let c2 = write_loose(repo, "commit", "tree $t2\nparent $c1\nauthor A <a@x> 1700000001 +0000\ncommitter C <c@x> 1700000001 +0000\n\nc2\n")?
+        std.sys.write_text("$repo/.git/refs/heads/main", "$c2\n")?
+        std.sys.write_text("$repo/notes", "two\n")?
+        // Invalid core.abbrev fails eagerly with exit 128 across all repo commands, while `config --get` still reads raw values.
+        for bad in ["3", "08", "-1", "nonsense", "2147483648"] {
+            std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n\tabbrev = $bad\n")?
+            let cmds: Vec<Vec<str>> = [
+                ["-C", repo.clone(), "diff", "--quiet"],
+                ["-C", repo.clone(), "diff", "--exit-code"],
+                ["-C", repo.clone(), "status", "--porcelain"],
+                ["-C", repo.clone(), "for-each-ref", "--format=%(objectname)"],
+                ["-C", repo.clone(), "rev-parse", "--short=8", "HEAD"],
+                ["-C", repo.clone(), "rev-parse", "HEAD"],
+                ["-C", repo.clone(), "show", "HEAD"],
+                ["-C", repo.clone(), "log", "-n", "1"],
+            ]
+            for args in cmds {
+                let (out, err) = run(args.clone())
+                assert out.code == 128 && out.text.len() == 0 && err.starts_with("fatal: ") && err.contains("'core.abbrev'")
+                if args[2] == "for-each-ref" { continue }
+                let jargs = args.clone()
+                jargs.push("--json")
+                let (jout, jerr) = run(jargs)
+                assert jout.code == 128 && jerr == "" && bgit.util.text(jout.text).contains("'core.abbrev'")
+            }
+            let (fjout, fjerr) = run(["-C", repo.clone(), "for-each-ref", "--json"])
+            assert fjout.code == 128 && fjerr == "" && bgit.util.text(fjout.text).contains("'core.abbrev'")
+            let (cfg, cfg_err) = run(["-C", repo.clone(), "config", "--get", "core.abbrev"])
+            assert cfg.code == 0 && cfg_err == "" && bgit.util.text(cfg.text) == "$bad\n"
+        }
+        // Leading whitespace (' 010' -> 8), fixed length (12), and full 40-char ('no') govern patch index lines and rev-parse.
+        for (raw, want_len) in [("\" 010\"", 8u64), ("12", 12), ("no", 40)] {
+            std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n\tabbrev = $raw\n")?
+            let (rp, rpe) = run(["-C", repo.clone(), "rev-parse", "--short", "HEAD"])
+            assert rp.code == 0 && rpe == "" && bgit.util.text(rp.text) == "${c2[..want_len]}\n"
+            let want_idx = "index ${b1[..want_len]}..${b2[..want_len]} 100644"
+            let (d, de) = run(["-C", repo.clone(), "diff", "HEAD~1", "HEAD"])
+            assert d.code == 0 && de == "" && bgit.util.text(d.text).contains(want_idx)
+            let (s, se) = run(["-C", repo.clone(), "show", "HEAD"])
+            assert s.code == 0 && se == "" && bgit.util.text(s.text).contains(want_idx)
+        }
+        // for-each-ref --format --json rejects missing value with exit 2 and JSON error; --format=--json stays literal.
+        std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n")?
+        let (bad_fer, bad_fer_err) = run(["-C", repo.clone(), "for-each-ref", "--format", "--json"])
+        assert bad_fer.code == 2 && bad_fer_err == "" && bgit.util.text(bad_fer.text).contains("\"code\":\"bad_args\"")
+        let (lit_fer, lit_fer_err) = run(["-C", repo.clone(), "for-each-ref", "--format=--json", "refs/heads/main"])
+        assert lit_fer.code == 0 && lit_fer_err == "" && bgit.util.text(lit_fer.text) == "--json\n"
     }
 }

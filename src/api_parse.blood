@@ -218,7 +218,7 @@ pub fn Repo.abbreviate_with(mut r: Repo, o: bgit.util.Oid, least: u64) -> str ne
 
 /// Abbreviate a log against a single snapshot of the object store.
 pub fn Repo.log_ids(mut r: Repo, log: Log) -> Vec<str> needs { std.sys.Fs } fails { GitError } {
-    let least = digits_for(r.store.packed_count()?)
+    let least = std.num.clamp(r.conf.abbrev ?? digits_for(r.store.packed_count()?), 4, 40)
     let ids: Vec<str> = []
     for c in log.commits { ids.push(abbreviate(mut r, c.oid, .Some(least))?) }
     ids

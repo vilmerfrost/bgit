@@ -25,6 +25,7 @@ fn amend(a: Args) -> Output needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.
     lone()?
     let r = opened(a, settings())?
     defer bgit.close(move r)
+    let _ = digits(r)?
     let d = r.amend(bgit.AmendOptions { rewrite: a.has("--allow-local-rewrite"), commit: bgit.CommitOptions {
         message: message_of(a)?, expected_head: a.expected_head.clone(), now: present()?, amend: true, allow_empty: a.allow_empty,
         env_author: person("AUTHOR")?, committer: person("COMMITTER")?, user: user()?, unsigned: a.unsigned, no_edit: true, dry_run: a.dry,
@@ -60,6 +61,7 @@ fn reset(a: Args) -> Output needs { std.sys.Clock, std.sys.Env, std.sys.Fs, bgit
     lone()?
     let r = opened(a, settings())?
     defer bgit.close(move r)
+    let _ = digits(r)?
     let d = r.reset_soft(bgit.ResetOptions { rev: a.words[1].clone(), expected_head: a.expected_head.clone(), dry_run: a.dry, now: present()?, committer: person("COMMITTER")?, user: user()? })?
     let restore = "git reset --soft ${d.old.hex()}"
     if a.json {
@@ -84,6 +86,7 @@ fn prune(a: Args) -> Output needs { std.sys.Env, std.sys.Fs, bgit.System } fails
     lone()?
     let r = opened(a, settings())?
     defer bgit.close(move r)
+    let _ = digits(r)?
     let d = r.prune_merged(a.base, a.dry)?
     if a.json {
         let w = bgit.json.writer()
@@ -126,6 +129,7 @@ fn stash(a: Args) -> Output needs { std.sys.Clock, std.sys.Env, std.sys.Fs, bgit
     lone()?
     let r = opened(a, settings())?
     defer bgit.close(move r)
+    let abbrev = digits(r)?
     let w = bgit.json.writer()
     let out = std.bytes.Bytes.new()
     match what {
@@ -142,7 +146,7 @@ fn stash(a: Args) -> Output needs { std.sys.Clock, std.sys.Env, std.sys.Fs, bgit
         "show" => {
             let (e, range) = r.stash_range(n)?
             if a.has("--patch") {
-                let d = r.patch_for(range, [], !a.json)?
+                let d = r.patch_with(range, [], !a.json, abbrev)?
                 if a.json { bgit.render.diff_json(d, mut w) } else { bgit.render.diff_text(d, mut out) }
             } else {
                 let d = r.diff_stat(range, [])?

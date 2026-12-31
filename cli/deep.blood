@@ -69,7 +69,7 @@ fn log(mut r: bgit.Repo, a: Args, style: StatusStyle, mut w: bgit.json.Writer, m
         let cut = a.lines.find(":") ?? fail bgit.bad_args("-L needs <start>,<end>:<file>, not \"${a.lines}\"")
         if cut == 0 || !bgit.util.is_digit(a.lines.byte(0)) && a.lines.byte(0) != ',' { fail bgit.bad_args("-L takes lines by their numbers here, not \"${a.lines}\"") }
         let prefix = if r.place.top == "" { "" } else { below(r, bgit.disk.followed(a.dir))? }
-        r.log_lines(o, a.lines[..cut].clone(), rooted(r.place.top, prefix, a.lines[cut + 1..].clone())?)?
+        r.log_lines_with(o, a.lines[..cut].clone(), rooted(r.place.top, prefix, a.lines[cut + 1..].clone())?, style.abbrev)?
     } else if deep {
         let find = grep_words(a.greps)?
         r.log_where(o, bgit.LogFilter { pickaxe: a.pickaxe.clone(), symbol: a.symbol.clone() }, { message => find.say(message) })?

@@ -229,7 +229,7 @@ END"#
 const ASK_REMOTES: str = r#"Q=remote; one() { q; q -v; q --verbose; q get-url origin; q get-url --push origin; q get-url --push up/stream; q get-url two; q get-url nope; }; all n n/d b.git none
 cd "$HOME/n"; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do git config remote.r$i.url u$i; git config --add remote.r$i.pushurl p$i; git config --add remote.r$i.pushurl q$i; done; q; q -v; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do git config --remove-section remote.r$i; done
 git config url.git@h:.insteadOf https://example.com/; q; git config --remove-section url.git@h:
-Q=for-each-ref; git config core.warnAmbiguousRefs false; q '--format=%(refname:short)'; git config --unset core.warnAmbiguousRefs; for v in 5 12 no; do git config core.abbrev $v; q '--format=%(objectname:short)'; done; git config --unset core.abbrev"#
+Q=for-each-ref; git config core.warnAmbiguousRefs false; q '--format=%(refname:short)'; git config --unset core.warnAmbiguousRefs; for v in 5 12 ' 010' no; do git config core.abbrev "$v"; q '--format=%(objectname:short)'; done; git config --unset core.abbrev"#
 
 fn asking_refs(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Process } fails { bgit.cli.lab.Broken } {
     let _ = bgit.cli.lab.sh(l, r#"git init -q -b main tracking; cd tracking; git commit -qm base --allow-empty
@@ -282,6 +282,27 @@ GIT_CONFIG_GLOBAL=$HOME/glob; export GIT_CONFIG_GLOBAL; try remote get-url --pus
         let (code, out, wrong) = bgit.cli.lab.tool(l, "det", words.split(" "))?
         need(code == want_code && wrong == "" && out.starts_with("{\"error\":{\"code\":\"not_found\",\"message\":\"") && out.contains(needle) && out.ends_with("\n"), "detached `$words` gave code=$code out=$out err=$wrong")?
     }
+    // for-each-ref --format --json rejects missing value with exit 2 and JSON error; --format=--json stays literal.
+    let (fc, fo, fe) = bgit.cli.lab.tool(l, "n", ["for-each-ref", "--format", "--json"])?
+    need(fc == 2 && fe == "" && fo.starts_with("{\"error\":{\"code\":\"bad_args\",") && fo.contains("--format"), "for-each-ref --format --json gave code=$fc out=$fo err=$fe")?
+    let (lc, lo, le) = bgit.cli.lab.tool(l, "n", ["for-each-ref", "--format=--json", "refs/heads/main"])?
+    need(lc == 0 && le == "" && lo == "--json\n", "for-each-ref --format=--json gave code=$lc out=$lo err=$le")?
+    // Invalid core.abbrev fails eagerly with exit 128 on for-each-ref and rev-parse even without abbreviating.
+    let bad_abbrev = bgit.cli.lab.sh(l, r#"cd n
+for v in 3 08 -1 nonsense 2147483648; do
+    git config core.abbrev "$v"
+    for cmd in "for-each-ref --format=%(objectname)" "rev-parse --short=8 HEAD" "rev-parse HEAD"; do
+        gc=0; git $cmd > ../gout 2> ../gerr || gc=$?
+        bc=0; "$BGIT" $cmd > ../bout 2> ../berr || bc=$?
+        test "$gc" = 128 && test "$bc" = 128 || { echo "abbrev=$v $cmd gc=$gc bc=$bc" >&2; exit 1; }
+        test ! -s ../bout && grep -q "core.abbrev" ../berr || { echo "abbrev=$v $cmd bout=$(cat ../bout) berr=$(cat ../berr)" >&2; exit 1; }
+    done
+    jc=0; "$BGIT" for-each-ref --json > ../jout 2> ../jerr || jc=$?
+    test "$jc" = 128 && test ! -s ../jerr && grep -q '"code":"corrupt"' ../jout && grep -q "core.abbrev" ../jout || { echo "abbrev=$v json jc=$jc jout=$(cat ../jout)" >&2; exit 1; }
+done
+git config --unset core.abbrev
+echo ok"#, [])?
+    need(bad_abbrev == "ok\n", "invalid core.abbrev in check 29: $bad_abbrev")?
     "$asked questions in 11 places, as git symbolic-ref, for-each-ref, merge-base, remote and rev-parse; ${left + 5} forms left to git"
 }
 

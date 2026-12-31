@@ -735,7 +735,12 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
             "--ignore-submodules" => { if (inside ?? "all") != "all" { fail bgit.bad_args("$w needs all after =, or nothing") } }
             "-L" => { a.lines = value }
             "--default" => { a.default = .Some(value) }
-            "--format" => { a.format = .Some(value) }
+            "--format" => {
+                if inside is .None && (value == "--json" || value == "--help" || value == "--version" || (cmd == "for-each-ref" && (value == "--format" || value.starts_with("--count") || value.starts_with("--sort")))) {
+                    fail bgit.bad_args("$w needs a value (use --format=$value for a literal format)")
+                }
+                a.format = .Some(value)
+            }
             "--sort" => { a.sort.push(value); let _ = sort_keys(a.sort)? }
             "--abbrev-ref" => { if inside is .Some(v) { if v != "strict" && v != "loose" { fail bgit.bad_args("--abbrev-ref needs strict or loose after =, not \"$v\"") } } }
             "-S" => { if value == "" { fail bgit.bad_args("-S needs a text") }; a.pickaxe = .Some(value) }
@@ -956,8 +961,12 @@ test "native diff, ls-files and rev-parse polish flags" {
         ("diff -p --stat", "--stat"), ("diff -p -u", "-u"), ("diff -q", "-q"),
         ("ls-files --deduplicate --deduplicate", "--deduplicate"),
         ("rev-parse --show-object-format=bad", "--show-object-format"), ("rev-parse --show-object-format=", "--show-object-format"),
+        ("for-each-ref --format --json", "--format"), ("for-each-ref --format --count=1", "--format"),
+        ("for-each-ref --format --sort=refname", "--format"), ("log --format --json", "--format"), ("show --format --json", "--format"),
     ] {
         let said = refusal([x.clone() for x in line.split(" ")])
         assert said.contains(flag) && said != "another code"
     }
+    assert parse(["for-each-ref", "--format=--json"])?.format == Option.Some("--json")
+    assert parse(["for-each-ref", "--format", "%(refname)"])?.format == Option.Some("%(refname)")
 }

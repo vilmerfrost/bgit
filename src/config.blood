@@ -46,6 +46,10 @@ pub struct Conf {
     pub worktree: Option<str>
     /// extensions.worktreeConfig: config.worktree counts too.
     pub per_worktree: bool
+    /// core.abbrev: none for auto, 4..=40 for fixed minimum length, 64 for no/false/off/empty.
+    pub abbrev: Option<u64> = .None
+    /// First invalid core.abbrev encountered in repository config.
+    pub abbrev_error: Option<str> = .None
     /// Settings that a comparison with the checkout cannot follow.
     pub odd: Vec<str>
 }
@@ -147,6 +151,47 @@ pub fn parse(b: [u8], mut into: Vec<Entry>) fails { bgit.GitError } {
     }
 }
 
+fn hex_digit(c: u8) -> u64 {
+    let l = bgit.util.low(c)
+    if bgit.util.is_digit(l) { (l - '0').to_u64() } else if l >= 'a' && l <= 'f' { (l - 'a').to_u64() + 10 } else { 99 }
+}
+
+/// git_parse_signed: leading ASCII whitespace, optional sign, base 8, 10 or 16, and optional k, m or g unit.
+pub fn parse_signed(text: str, most: u64) -> Option<i64> {
+    let b: [u8] = text
+    let i: u64 = 0
+    while i < b.len() && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r' || b[i] == 11 || b[i] == 12) { i += 1 }
+    let minus = false
+    if i < b.len() && (b[i] == '-' || b[i] == '+') { minus = b[i] == '-'; i += 1 }
+    let base: u64 = 10
+    let from = i
+    if i + 2 < b.len() && b[i] == '0' && bgit.util.low(b[i + 1]) == 'x' && hex_digit(b[i + 2]) < 16 { base = 16; i += 2; from = i }
+    else if i < b.len() && b[i] == '0' { base = 8 }
+    let n: u64 = 0
+    while i < b.len() && hex_digit(b[i]) < base {
+        if n > (most - hex_digit(b[i])) / base { return .None }
+        n = n * base + hex_digit(b[i])
+        i += 1
+    }
+    if i == from { return .None }
+    let unit: u64 = 1
+    if i < b.len() { unit = match bgit.util.low(b[i]) { 'k' => 1 << 10, 'm' => 1 << 20, 'g' => 1 << 30, _ => return .None }; i += 1 }
+    if i != b.len() || n > most / unit { return .None }
+    let v = (n * unit).to_i64()
+    .Some(if minus { 0 - v } else { v })
+}
+
+/// Parse one `core.abbrev` entry as Git does: `auto`, falsey booleans (40-char), or signed int >= 4.
+pub fn parse_abbrev_entry(e: Entry) -> Option<u64> fails { bgit.GitError } {
+    if e.bare { fail bgit.corrupt("missing value for 'core.abbrev'") }
+    let low = std.text.ascii_lower_str(e.value)
+    if low == "auto" { return .None }
+    if low == "no" || low == "off" || low == "false" || low == "" { return .Some(64) }
+    let .Some(n) = parse_signed(e.value, 2147483647) else { fail bgit.corrupt("bad numeric config value '${e.value}' for 'core.abbrev'") }
+    if n < 4 { fail bgit.corrupt("abbrev length out of range: $n (bad config variable 'core.abbrev')") }
+    .Some(n.to_u64())
+}
+
 /// A Git boolean.
 pub fn truth(e: Entry) -> bool fails { bgit.GitError } {
     if e.bare { return true }
@@ -171,6 +216,10 @@ fn judge(e: Entry, mut c: Conf) fails { bgit.GitError } {
     if k == "core.trustctime" { c.ctime = truth(e)?; return }
     if k == "core.checkstat" { c.minimal = low == "minimal"; return }
     if k == "core.bare" { c.bare = truth(e)?; return }
+    if k == "core.abbrev" {
+        try { c.abbrev = parse_abbrev_entry(e)? } catch { bgit.GitError { code: _, message } => { if c.abbrev_error is .None { c.abbrev_error = .Some(message) } } }
+        return
+    }
     if k == "core.worktree" { c.worktree = .Some(e.value.clone()); return }
     if k == "core.autocrlf" { c.eol = if low == "input" || truth(e)? { .Auto } else { .Keep }; return }
     if k == "diff.algorithm" {
@@ -254,4 +303,10 @@ test "settings" {
     for text in ["[extensions]\nobjectformat=sha256", "[extensions]\nrefstorage=reftable", "[core]\nrepositoryformatversion=2", "[core]\nbare=perhaps"] {
         assert try { let _ = read(text)?; false } catch { bgit.GitError { .. } => true }
     }
+    let ab_ok = read("[core]\nabbrev = \" 010\"\n")?
+    assert ab_ok.abbrev == Option.Some(8u64) && ab_ok.abbrev_error is .None
+    let ab_no = read("[core]\nabbrev = no\n")?
+    assert ab_no.abbrev == Option.Some(64u64) && ab_no.abbrev_error is .None
+    let ab_bad = read("[core]\nabbrev = 3\nabbrev = 12\n")?
+    assert ab_bad.abbrev_error is .Some(m) && m.contains("'core.abbrev'")
 }

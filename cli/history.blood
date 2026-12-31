@@ -93,7 +93,7 @@ fn show_commit(mut r: bgit.Repo, s: bgit.Shown, a: Args, style: StatusStyle, mut
         let list = r.changed_files(g, a.paths)?
         if a.names { bgit.render.names_text(list, mut body) } else { bgit.render.changed_text(list, mut body) }
     } else {
-        bgit.render.diff_text(r.patch_for(g, a.paths, !a.has("--full-index"))?, mut body)
+        bgit.render.diff_text(r.patch_with(g, a.paths, !a.has("--full-index"), style.abbrev)?, mut body)
     }
     if body.len() > 0 {
         if head.len() > 0 { out.push_byte('\n') }

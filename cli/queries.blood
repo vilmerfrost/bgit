@@ -4,14 +4,21 @@ namespace bgit.cli
 // ls-files. The text is git's, byte for byte. What bgit reads in another way than git ends with exit code 2 or 4 and an empty standard output, so that a caller can ask
 // git instead.
 
-/// The repository around -C, the folder of -C in it, and that folder from the top of the checkout ("" or "src/").
-fn placed(a: Args) -> (bgit.Repo, str) needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
+/// The repository around -C, the folder of -C in it, and the validated effective `core.abbrev`.
+fn placed_abbrev(a: Args) -> (bgit.Repo, str, Option<u64>) needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
     lone()?
     let here = bgit.disk.followed(a.dir)
     if !bgit.disk.is_dir(here) { fail bgit.not_found("-C names no folder: ${a.dir}") }
     let place = bgit.repo.find(here)?
     if fenced_off(here, if place.top.len() > 0 { place.top } else { place.gitdir }) { fail bgit.not_found("there is no Git repository at or above the path that GIT_CEILING_DIRECTORIES allows") }
     let r = bgit.open_at(move place, bgit.Options { settings: settings(), fence: if a.fence { .Some(bsafe.fence.FencePolicy {}) } else { .None } })?
+    let abbrev = digits(r) catch { bgit.GitError { code, message } => { bgit.close(move r); fail bgit.GitError { code, message } } }
+    (r, here, abbrev)
+}
+
+/// The repository around -C, and the folder of -C in it.
+fn placed(a: Args) -> (bgit.Repo, str) needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
+    let (r, here, _) = placed_abbrev(a)?
     (r, here)
 }
 
@@ -178,7 +185,7 @@ fn blame(a: Args) -> Output needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fai
     let file: str = if apart { a.paths[0].clone() } else { given[given.len() - 1].clone() }
     let rev: Option<str> = if given.len() == (if apart { 1 } else { 2 }) { .Some(given[0].clone()) } else { .None }
     if rev is .Some(v) { if v.contains("..") || v.starts_with("^") { fail bgit.bad_args("blame takes one revision, not a range (\"$v\")") } }
-    let (r, here) = placed(a)?
+    let (r, here, least) = placed_abbrev(a)?
     defer bgit.close(move r)
     let at = r.whereabouts(here)?
     if !at.inside && !at.bare { fail bgit.bad_args(NO_TOP) }
@@ -198,7 +205,6 @@ fn blame(a: Args) -> Output needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fai
     if a.json { return Output { text: blame_json(b, at_lines), code: 0 } }
     let out = std.bytes.Bytes.new()
     if b.pieces.len() == 0 { return Output { text: out, code: 0 } }
-    let least = digits(r)?
     let ids = r.unique_ids([c.oid for c in b.commits], least)?
     let width: u64 = 0
     for i in ids { width = std.num.max(width, i.len()) }

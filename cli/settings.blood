@@ -98,29 +98,8 @@ fn judged(list: Vec<bgit.config.Entry>) needs { std.sys.Fs } fails { bgit.GitErr
 
 // ---- values ----------------------------------------------------------------------------------------------------------------------
 
-/// git_parse_signed: a sign, base 8, 10 or 16, and k, m or g behind it. None for what git refuses, or takes in a way of its own.
-fn whole(text: str, most: u64) -> Option<i64> {
-    let b: [u8] = text
-    let i: u64 = 0
-    let minus = false
-    if b.len() > 0 && (b[0] == '-' || b[0] == '+') { minus = b[0] == '-'; i = 1 }
-    let base: u64 = 10
-    let from = i
-    if i + 2 < b.len() && b[i] == '0' && bgit.util.low(b[i + 1]) == 'x' && digit(b[i + 2]) < 16 { base = 16; i += 2; from = i }
-    else if i < b.len() && b[i] == '0' { base = 8 }
-    let n: u64 = 0
-    while i < b.len() && digit(b[i]) < base {
-        if n > (most - digit(b[i])) / base { return .None }
-        n = n * base + digit(b[i])
-        i += 1
-    }
-    if i == from { return .None }
-    let unit: u64 = 1
-    if i < b.len() { unit = match bgit.util.low(b[i]) { 'k' => 1 << 10, 'm' => 1 << 20, 'g' => 1 << 30, _ => return .None }; i += 1 }
-    if i != b.len() || n > most / unit { return .None }
-    let v = (n * unit).to_i64()
-    .Some(if minus { 0 - v } else { v })
-}
+/// git_parse_signed: leading ASCII whitespace, a sign, base 8, 10 or 16, and k, m or g behind it. None for what git refuses.
+fn whole(text: str, most: u64) -> Option<i64> { bgit.config.parse_signed(text, most) }
 
 fn digit(c: u8) -> u64 {
     let l = bgit.util.low(c)
@@ -314,8 +293,8 @@ fn config(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgit.GitE
 fn ended(mut w: bgit.json.Writer) -> std.bytes.Bytes { w.b.push_byte('\n'); std.mem.take(mut w.b) }
 
 test "numbers of the config" {
-    for (s, want) in [("2k", 2048i64), ("010", 8), ("0x1F", 31), ("-1m", -1048576), ("+7", 7), ("0", 0), ("1G", 1073741824), ("-0", 0)] { assert whole(s, 9223372036854775807) is .Some(v) && v == want }
-    for bad in ["", "k", "-", "1x", "1kk", "08", "0x", "9223372036854775808", "9007199254740993k", " 1", "1 ", "0b1"] { assert whole(bad, 9223372036854775807) is .None }
+    for (s, want) in [("2k", 2048i64), ("010", 8), (" 010", 8), ("\t0x1F", 31), (" 1", 1), ("0x1F", 31), ("-1m", -1048576), ("+7", 7), ("0", 0), ("1G", 1073741824), ("-0", 0)] { assert whole(s, 9223372036854775807) is .Some(v) && v == want }
+    for bad in ["", "k", "-", "1x", "1kk", "08", "0x", "9223372036854775808", "9007199254740993k", "1 ", "010 ", "0b1"] { assert whole(bad, 9223372036854775807) is .None }
     assert whole("2147483647", 2147483647) is .Some(_) && whole("2147483648", 2147483647) is .None && whole("2g", 2147483647) is .None
 }
 

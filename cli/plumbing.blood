@@ -100,23 +100,25 @@ fn wary(r: bgit.Repo) -> bool needs { std.sys.Env, std.sys.Fs } fails { bgit.Git
     bgit.config.truth(bgit.config.Entry { key: "core.warnAmbiguousRefs", value: v, bare: false })?
 }
 
-/// Parse `core.abbrev` matching Git's `git_parse_signed` (base 0: octal `010`, hex `0x10`, decimal `10`, optional k/m/g).
-fn parse_abbrev(raw: str) -> Option<u64> fails { bgit.GitError } {
-    let v = std.text.ascii_lower_str(raw)
-    if v == "auto" { return .None }
-    if v == "no" || v == "off" || v == "false" { return .Some(64) }
-    let .Some(n) = whole(v, 2147483647) else { fail bgit.corrupt("the Git config has a bad core.abbrev") }
-    if n < 4 { fail bgit.corrupt("the Git config has a bad core.abbrev") }
-    .Some(n.to_u64())
+/// Validate every `core.abbrev` entry in config order and return the final effective value.
+fn digits_from(entries: Vec<bgit.config.Entry>) -> Option<u64> fails { bgit.GitError } {
+    let out: Option<u64> = .None
+    for e in entries {
+        if e.key == "core.abbrev" { out = bgit.config.parse_abbrev_entry(e)? }
+    }
+    out
 }
 
 /// core.abbrev: none for as many digits as the size of the repository asks for; more than 40 for whole ids.
 fn digits(r: bgit.Repo) -> Option<u64> needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
-    parse_abbrev(r.setting(user()?, "core.abbrev")? ?? "auto")?
+    let conf = if (r.conf.entries.any { e => e.key == "include.path" || e.key.starts_with("includeif.") }) {
+        bgit.config.Conf { entries: [e.clone() for e in r.conf.entries if e.key != "include.path" && !e.key.starts_with("includeif.")], ..bgit.config.plain() }
+    } else { r.conf }
+    digits_from(bgit.ident.settings(user()?, r.place, conf)?)?
 }
 
 /// Print one revision the way the flags before it say.
-fn shown(mut r: bgit.Repo, mut p: Parse, word: str, f: bgit.Found) needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
+fn shown(mut r: bgit.Repo, mut p: Parse, word: str, f: bgit.Found, abbrev: Option<u64>) needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
     if p.abbrev || p.symbolic {
         let names = r.ref_names(word)?
         if names.len() > 1 && wary(r)? { p.warnings.push("error: refname '$word' is ambiguous"); p.answers.push(Answer { arg: word.clone(), value: .Nothing }); return }
@@ -133,7 +135,7 @@ fn shown(mut r: bgit.Repo, mut p: Parse, word: str, f: bgit.Found) needs { std.s
     }
     if p.as_is { p.say(word, word); return }
     let .Some(asked) = p.digits else { p.say(word, f.oid.hex()); return }
-    let least = if asked is .Some(n) { Option.Some(n) } else { digits(r)? }
+    let least = if asked is .Some(n) { Option.Some(n) } else { abbrev }
     p.say(word, r.short_id(f.oid, least)?)
 }
 
@@ -299,6 +301,7 @@ fn rev_parse(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgit.G
     if fenced_off(here, if place.top.len() > 0 { place.top } else { place.gitdir }) { return told(a, p, NO_REPO, 128) }
     let r = bgit.open_at(move place, bgit.Options {})?
     defer bgit.close(move r)
+    let abbrev = digits(r)?
     // In the Git folder of a linked worktree, HEAD would be the one of the main checkout.
     if r.place.top.len() == 0 { let _ = r.whereabouts(a.dir)? }
     for w in a.steps {
@@ -339,7 +342,7 @@ fn rev_parse(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgit.G
         }
         if found is .Some(f) {
             if f.doubtful is .Some(name) { if !p.quiet && wary(r)? { p.warnings.push("warning: refname '$name' is ambiguous.") } }
-            if p.verify { p.revs.push((w.clone(), f)) } else { shown(mut r, mut p, w, f)? }
+            if p.verify { p.revs.push((w.clone(), f)) } else { shown(mut r, mut p, w, f, abbrev)? }
             continue
         }
         if p.verify { return told(a, p, NOT_ONE, if p.quiet { 1 } else { 128 }) }
@@ -352,19 +355,20 @@ fn rev_parse(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgit.G
     if p.verify {
         if p.revs.len() != 1 { return told(a, p, NOT_ONE, if p.quiet { 1 } else { 128 }) }
         let (word, f) = p.revs.pop() catch { std.NotFound { .. } => return told(a, p, NOT_ONE, 128) }
-        shown(mut r, mut p, word, f)?
+        shown(mut r, mut p, word, f, abbrev)?
     }
     told(a, p, "", 0)
 }
 
-test "core.abbrev parses auto, booleans, decimal, octal and hex like Git" {
-    assert parse_abbrev("auto")? is .None
-    assert parse_abbrev("AUTO")? is .None
-    for off in ["no", "off", "false", "NO"] { assert parse_abbrev(off)? == Option.Some(64u64) }
-    for (raw, want) in [("4", 4u64), ("10", 10), ("04", 4), ("07", 7), ("010", 8), ("012", 10), ("0x10", 16), ("0X10", 16), ("0x4", 4), ("+10", 10), ("1k", 1024), ("40", 40)] {
-        assert parse_abbrev(raw)? == Option.Some(want)
+test "core.abbrev parses auto, booleans, leading whitespace, decimal, octal and hex like Git" {
+    assert bgit.config.parse_abbrev_entry(bgit.config.Entry { key: "core.abbrev", value: "auto", bare: false })? is .None
+    assert bgit.config.parse_abbrev_entry(bgit.config.Entry { key: "core.abbrev", value: "AUTO", bare: false })? is .None
+    for off in ["no", "off", "false", "NO", ""] { assert bgit.config.parse_abbrev_entry(bgit.config.Entry { key: "core.abbrev", value: off.clone(), bare: false })? == Option.Some(64u64) }
+    for (raw, want) in [("4", 4u64), ("10", 10), (" 10", 10), ("04", 4), ("07", 7), ("010", 8), (" 010", 8), ("\t010", 8), ("012", 10), ("0x10", 16), (" 0x10", 16), ("0X10", 16), ("0x4", 4), ("+10", 10), ("1k", 1024), ("40", 40)] {
+        assert bgit.config.parse_abbrev_entry(bgit.config.Entry { key: "core.abbrev", value: raw.clone(), bare: false })? == Option.Some(want)
     }
-    for bad in ["", "0", "3", "03", "0x0", "-1", "-10", "08", "09", "true", "yes", "010x", "2147483648"] {
-        assert try { let _ = parse_abbrev(bad)?; false } catch { bgit.GitError { code, .. } => code == .Corrupt }
+    for bad in ["0", "3", "03", "0x0", "-1", "-10", "08", "09", "true", "yes", "nonsense", "010x", "010 ", " 010 ", "2147483648"] {
+        assert try { let _ = bgit.config.parse_abbrev_entry(bgit.config.Entry { key: "core.abbrev", value: bad.clone(), bare: false })?; false } catch { bgit.GitError { code, message } => code == .Corrupt && message.contains("'core.abbrev'") }
     }
+    assert try { let _ = bgit.config.parse_abbrev_entry(bgit.config.Entry { key: "core.abbrev", value: "", bare: true })?; false } catch { bgit.GitError { code, message } => code == .Corrupt && message.contains("'core.abbrev'") }
 }

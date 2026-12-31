@@ -32,6 +32,7 @@ pub fn open(path: str, move options: Options) -> Repo needs { std.sys.Fs } fails
 /// Open the repository at a place that `bgit.repo.find` gave.
 pub fn open_at(move place: bgit.repo.Place, move options: Options) -> Repo needs { std.sys.Fs } fails { GitError } {
     let conf = bgit.config.load(place.gitdir, place.common)?
+    if conf.abbrev_error is .Some(msg) { fail corrupt(msg) }
     Repo { store: bgit.odb.store(place.root, place.common), graph: bgit.graph.graph(), refs: bgit.refs.refs(place.gitdir, place.common),
            index: bgit.index.index(), conf: move conf, seen: .None,
            fence: if options.fence is .Some(p) { .Some(bsafe.fence.CompiledFence.new(p)) } else { .None }, options: move options, place: move place }
@@ -52,6 +53,7 @@ fn begin(mut r: Repo) needs { std.sys.Fs } fails { GitError } {
 /// Object-only queries need the replacement map but no commit-graph checksum.
 fn objects(mut r: Repo) -> bool needs { std.sys.Fs } fails { GitError } {
     r.conf = bgit.config.load(r.place.gitdir, r.place.common)?
+    if r.conf.abbrev_error is .Some(msg) { fail corrupt(msg) }
     let _ = r.store.scan()?
     let swaps: Map<bgit.util.Oid, bgit.util.Oid> = Map.new()
     for n in r.refs.all("refs/replace")? { if bgit.util.oid_hex(bgit.util.base(n.name), 0) is .Some(o) { swaps.insert(o, n.oid) } }
@@ -322,7 +324,7 @@ pub fn Repo.show_paths(mut r: Repo, rev: str, paths: Vec<str>, include_patch: bo
     let from = if c.parents.len() > 0 { r.graph.tree(mut r.store, c.parents[0])? } else { bgit.odb.EMPTY_TREE }
     let list = bgit.delta.between(mut r.store, from, c.tree, bgit.spec.from_paths(paths)?)?
     let t = view_of(mut r)?
-    Shown { tags, oid: o, tree: c.tree, parents: c.parents.clone(), text: bgit.commit.shown(b), diff: patch(mut r, mut t, list, false)? }
+    Shown { tags, oid: o, tree: c.tree, parents: c.parents.clone(), text: bgit.commit.shown(b), diff: patch(mut r, mut t, list, false, .None)? }
 }
 
 // ---- comparing ------------------------------------------------------------------------------------------------------------------
@@ -508,16 +510,17 @@ pub struct Diff {
     pub withheld: Vec<Withheld>
 }
 
-fn patch(mut r: Repo, mut t: bgit.work.Tree, list: Vec<bgit.delta.Change>, short: bool) -> Diff needs { std.sys.Fs } fails { GitError } {
+fn patch(mut r: Repo, mut t: bgit.work.Tree, list: Vec<bgit.delta.Change>, short: bool, abbrev: Option<u64>) -> Diff needs { std.sys.Fs } fails { GitError } {
     let out = Diff { patch: std.bytes.Bytes.new(), withheld: [] }
     let how = algorithm(r)
+    let least: Option<u64> = if short { .Some(std.num.clamp(abbrev ?? digits_for(r.store.packed_count()?), 4, 40)) } else { .None }
     for c in list {
         match sides(mut r, mut t, c)? {
             .Err(why) => out.withheld.push(Withheld { path: c.path.clone(), why: why.clone() })
             .Ok(both) => {
-                if short {
-                    both.0.short = abbreviate(mut r, both.0.oid, .None)?
-                    both.1.short = abbreviate(mut r, both.1.oid, .None)?
+                if least is .Some(n) {
+                    both.0.short = if both.0.mode == 0 { "0".repeat(n) } else { abbreviate(mut r, both.0.oid, .Some(n))? }
+                    both.1.short = if both.1.mode == 0 { "0".repeat(n) } else { abbreviate(mut r, both.1.oid, .Some(n))? }
                 }
                 bgit.patch.file(mut out.patch, c.path, both.0, both.1, t.attrs.of(t.conf, c.path)?.binary, how)
             }
@@ -536,7 +539,16 @@ pub fn Repo.patch_for(mut r: Repo, g: Range, paths: Vec<str>, short: bool) -> Di
     let spec = bgit.spec.from_paths(paths)?
     let t = whole_view(mut r)?
     let list = changes(mut r, mut t, g, spec)?
-    patch(mut r, mut t, list, short)?
+    patch(mut r, mut t, list, short, r.conf.abbrev)?
+}
+
+/// Like `patch_for`, using a caller-resolved `core.abbrev` value (`.None` for `auto`).
+pub fn Repo.patch_with(mut r: Repo, g: Range, paths: Vec<str>, short: bool, abbrev: Option<u64>) -> Diff needs { std.sys.Fs } fails { GitError } {
+    begin(mut r)?
+    let spec = bgit.spec.from_paths(paths)?
+    let t = whole_view(mut r)?
+    let list = changes(mut r, mut t, g, spec)?
+    patch(mut r, mut t, list, short, abbrev)?
 }
 
 // ---- status ---------------------------------------------------------------------------------------------------------------------

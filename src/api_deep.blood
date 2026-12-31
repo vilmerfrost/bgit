@@ -152,6 +152,19 @@ pub fn Repo.log_lines(mut r: Repo, o: LogOptions, lines: str, path: str) -> Log 
     if o.paths.len() > 0 { fail bad_args("-L<range>:<file> cannot be used with pathspec") }
     if !(o.second is .None) { fail bad_args("-L takes one revision or a range, not two revisions") }
     begin(mut r)?
+    r.log_lines_at(o, lines, path, r.conf.abbrev)?
+}
+
+/// Like `log_lines`, using a caller-resolved `core.abbrev` value (`.None` for `auto`).
+pub fn Repo.log_lines_with(mut r: Repo, o: LogOptions, lines: str, path: str, abbrev: Option<u64>) -> Log needs { std.sys.Fs } fails { GitError } {
+    if o.paths.len() > 0 { fail bad_args("-L<range>:<file> cannot be used with pathspec") }
+    if !(o.second is .None) { fail bad_args("-L takes one revision or a range, not two revisions") }
+    begin(mut r)?
+    r.log_lines_at(o, lines, path, abbrev)?
+}
+
+fn Repo.log_lines_at(mut r: Repo, o: LogOptions, lines: str, path: str, abbrev: Option<u64>) -> Log needs { std.sys.Fs } fails { GitError } {
+    let least = std.num.clamp(abbrev ?? digits_for(r.store.packed_count()?), 4, 40)
     let at = one_path(path)?
     let tip = commit(mut r, o.tip)?
     let base: Option<bgit.util.Oid> = if o.base is .Some(rev) { .Some(commit(mut r, rev)?) } else { .None }
@@ -192,9 +205,10 @@ pub fn Repo.log_lines(mut r: Repo, o: LogOptions, lines: str, path: str) -> Log 
                 if out.commits.len() == o.limit { out.truncated = true; return out }
                 r.store.want(cur, bgit.odb.COMMIT, mut raw)?
                 let e = entry_of(cur, raw, r.graph.is_shallow(cur))?
-                let left = bgit.patch.Side { short: abbreviate(mut r, old.oid, .None)?, mode: old.mode, oid: old.oid, data: std.bytes.Bytes.from_vec(text.clone()) }
-                let right = bgit.patch.Side { short: abbreviate(mut r, ent.oid, .None)?, mode: ent.mode, oid: ent.oid, data: std.bytes.Bytes.from_vec(data.clone()) }
-                if old.mode == 0 { left.short = "0".repeat(right.short.len()) }
+                let right_short = abbreviate(mut r, ent.oid, .Some(least))?
+                let left_short = if old.mode == 0 { "0".repeat(right_short.len()) } else { abbreviate(mut r, old.oid, .Some(least))? }
+                let left = bgit.patch.Side { short: left_short, mode: old.mode, oid: old.oid, data: std.bytes.Bytes.from_vec(text.clone()) }
+                let right = bgit.patch.Side { short: right_short, mode: ent.mode, oid: ent.oid, data: std.bytes.Bytes.from_vec(data.clone()) }
                 // Git takes as many equal lines around a change as the longest run has, and no fewer than usual. That decides which line heads a hunk.
                 let context = bgit.patch.CONTEXT
                 for x in runs { context = std.num.max(context, x.to - x.from) }

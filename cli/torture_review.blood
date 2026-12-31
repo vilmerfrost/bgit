@@ -301,14 +301,40 @@ same show v1.0 -- nosuch
 same show v2.0 -- nosuch
 same show --format=%s v1.0 -- nosuch
 git merge -q --no-ff -m 'merge side for abbrev parity' side
-for ab in 7 9 10; do
+for ab in 7 9 10 12 ' 010' no auto; do
     git config core.abbrev "$ab"
     same show -s HEAD
+    same show HEAD^1
     same log -n 2
     same show -s --format='%h %p' HEAD
+    same diff HEAD~2 HEAD~1
+    same diff --full-index HEAD~2 HEAD~1
     same for-each-ref '--format=%(objectname:short) %(parent:short) %(refname)' refs/heads
 done
+printf 'staged-abbrev\n' >> d/a
+git add d/a
+printf 'worktree-abbrev\n' >> d/a
+for ab in 12 ' 010' no; do
+    git config core.abbrev "$ab"
+    same diff -- d/a
+    same diff --cached -- d/a
+    same diff --full-index -- d/a
+done
+for bad in 3 08 -1 nonsense 2147483648; do
+    git config core.abbrev "$bad"
+    same config --get core.abbrev
+    for cmd in "diff --quiet" "diff --exit-code" "status --porcelain" "rev-parse --short=8 HEAD" "for-each-ref --format=%(objectname)" "show HEAD^1" "log -n 1"; do
+        gc=0; git $cmd > ../gout 2> ../gerr || gc=$?
+        bc=0; "$BGIT" $cmd > ../bout 2> ../berr || bc=$?
+        test "$gc" = 128 && test "$bc" = 128 || { echo "bad core.abbrev=$bad on $cmd: git=$gc bgit=$bc" >&2; exit 1; }
+        test ! -s ../bout && grep -q "core.abbrev" ../berr || { echo "bad core.abbrev=$bad on $cmd: out=$(cat ../bout) err=$(cat ../berr)" >&2; exit 1; }
+    done
+    jc=0; "$BGIT" diff --quiet --json > ../jout 2> ../jerr || jc=$?
+    test "$jc" = 128 && test ! -s ../jerr && grep -q '"code":"corrupt"' ../jout && grep -q "core.abbrev" ../jout || { echo "bad core.abbrev=$bad json: jc=$jc out=$(cat ../jout)" >&2; exit 1; }
+done
 git config --unset core.abbrev
+git reset -q HEAD -- d/a
+git checkout -q -- d/a
 "$BGIT" commit --help | grep -q -- --expected-tree
 "$BGIT" remote nonsense 2>../err && exit 1
 grep -q 'Try: bgit remote --help' ../err
