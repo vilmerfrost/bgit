@@ -15,6 +15,11 @@ const REVIEW: str = r#"same() {
 }
 git init -q -b main w
 same rev-parse HEAD
+same symbolic-ref HEAD
+same symbolic-ref -q HEAD
+same symbolic-ref --short HEAD
+same symbolic-ref -q --short HEAD
+same branch --show-current
 same -C w branch --show-current
 cd w
 mkdir d
@@ -172,6 +177,13 @@ same diff --check --exit-code
 for bad in "--color=always" "--color=auto" "--color" "-z" "--stat -z" "--shortstat -z" "-p --stat" "-q"; do
     c=0; "$BGIT" diff $bad >../o 2>../e || c=$?
     test "$c" = 2 && test ! -s ../o || { echo "expected clean exit-2 fallback for diff $bad (got $c)" >&2; exit 1; }
+done
+same diff -s HEAD~1 HEAD --
+same diff --no-patch HEAD~1 HEAD --
+for bad in "-s missing --" "--no-patch missing --" "-s missing..HEAD" "-s HEAD..missing" "-s missing...HEAD" "-s HEAD...missing" "-s --cached missing --" "-s missing"; do
+    g=0; git diff $bad >../go 2>../ge || g=$?
+    c=0; "$BGIT" diff $bad >../o 2>../e || c=$?
+    test "$g" = 128 && test "$c" = 2 && test ! -s ../o && test -s ../e || { echo "expected git=128 and clean exit-2 fallback for diff $bad (got git=$g bgit=$c)" >&2; exit 1; }
 done
 printf 'a\000b' >bin
 : >empty

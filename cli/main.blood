@@ -188,7 +188,8 @@ fn answer(mut r: bgit.Repo, a: Args, style: StatusStyle) -> Output needs { std.s
         return Output { text: move issues, code, missed: code == 1 }
     } else if cmd == "diff" && (a.has("--hunk-index") || a.has("--by-symbol")) { return hunk_page(mut r, a)? }
     else if cmd == "diff" && a.has("--no-patch") {
-        if a.has("--exit-code") && r.changed_files(range(a)?, a.paths)?.len() > 0 { code = 1 }
+        let changed = r.changed_files(range(a)?, a.paths)?.len() > 0
+        if a.has("--exit-code") && changed { code = 1 }
         if a.json {
             bgit.render.diff_json(bgit.Diff { patch: std.bytes.Bytes.new(), withheld: [] }, mut w)
             w.b.push_byte('\n')
@@ -582,5 +583,48 @@ test "files of the checkout with a backslash" {
             assert try { let _ = bgit.disk.checkout_read(top, p, 9, .One)?; false } catch { bgit.GitError { code, .. } => code == want }
         }
         assert try { let _ = bgit.disk.checkout_read(top, "a\\b", 3, .One)?; false } catch { bgit.GitError { code, .. } => code == .TooLarge }
+    }
+}
+
+priv fn write_loose(root: str, kind: str, body: [u8]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.bytes.Bytes.new()
+    raw.push_str("$kind ${body.len()}")
+    raw.push_byte(0)
+    raw.push_bytes(body)
+    let h = bgit.util.object_id(kind, body).hex()
+    std.sys.Fs.make_dir_all("$root/.git/objects/${h[..2]}")?
+    std.sys.Fs.write("$root/.git/objects/${h[..2]}/${h[2..]}", std.compress.deflate.deflate_zlib(raw))?
+    h
+}
+
+test "MemFs: diff --no-patch validates revisions before returning empty output" {
+    provide { std.sys.MemFs } {
+        for d in ["/r/.git/objects/pack", "/r/.git/refs/heads"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("/r/.git/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("/r/.git/config", "[core]\n\tbare = false\n")?
+        let b1 = write_loose("/r", "blob", "one\n")?
+        let t1_raw = std.bytes.Bytes.new()
+        t1_raw.push_str("100644 f")
+        t1_raw.push_byte(0)
+        if bgit.util.oid_hex(b1, 0) is .Some(o) { o.push_raw(mut t1_raw) }
+        let t1 = write_loose("/r", "tree", t1_raw)?
+        let c1 = write_loose("/r", "commit", "tree $t1\nauthor A <a@x> 1700000000 +0000\ncommitter C <c@x> 1700000000 +0000\n\none\n")?
+        let b2 = write_loose("/r", "blob", "two\n")?
+        let t2_raw = std.bytes.Bytes.new()
+        t2_raw.push_str("100644 f")
+        t2_raw.push_byte(0)
+        if bgit.util.oid_hex(b2, 0) is .Some(o) { o.push_raw(mut t2_raw) }
+        let t2 = write_loose("/r", "tree", t2_raw)?
+        let c2 = write_loose("/r", "commit", "tree $t2\nparent $c1\nauthor A <a@x> 1700000001 +0000\ncommitter C <c@x> 1700000001 +0000\n\ntwo\n")?
+        std.sys.write_text("/r/.git/refs/heads/main", "$c2\n")?
+        for bad in ["-s missing --", "--no-patch missing --", "-s missing..HEAD", "-s HEAD..missing", "-s missing...HEAD", "-s HEAD...missing", "-s --cached missing --"] {
+            let argv: Vec<str> = ["-C", "/r", "diff"]
+            for w in bad.split(" ") { argv.push(w.clone()) }
+            assert try { let _ = ask(parse(argv)?, "")?; false } catch { bgit.GitError { code, .. } => code == .NotFound }
+        }
+        let ok = ask(parse(["-C", "/r", "diff", "-s", "HEAD~1", "HEAD", "--"])?, "")?
+        assert ok.code == 0 && !ok.missed && ok.text.len() == 0
+        let changed = ask(parse(["-C", "/r", "diff", "-s", "--exit-code", "HEAD~1", "HEAD", "--"])?, "")?
+        assert changed.code == 1 && changed.missed && changed.text.len() == 0
     }
 }

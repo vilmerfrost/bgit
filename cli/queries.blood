@@ -25,10 +25,22 @@ fn below(r: bgit.Repo, here: str) -> str needs { std.sys.Fs } fails { bgit.GitEr
 
 // ---- symbolic-ref -----------------------------------------------------------------------------------------------------------------
 
+fn symbolic_miss(a: Args, dead: str) -> Output {
+    if !a.json { return Output { text: std.bytes.Bytes.new(), code: 128, note: "fatal: $dead", missed: true } }
+    let w = bgit.json.writer()
+    bgit.render.error_json(bgit.not_found(dead), mut w)
+    Output { text: ended(mut w), code: 128, missed: true }
+}
+
 fn symbolic_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
     words(a, 1, 1)?
     let name: str = a.words[1].clone()
-    let (r, _) = placed(a)?
+    let (r, _) = placed(a) catch {
+        bgit.GitError { code, message } => {
+            if code == .NotFound && message.starts_with("there is no Git repository") { return symbolic_miss(a, NO_REPO) }
+            fail bgit.GitError { code, message }
+        }
+    }
     defer bgit.close(move r)
     let dead: str = match r.symref(name)? {
         .To { name: to } => {
@@ -43,10 +55,7 @@ fn symbolic_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgi
         .Plain => { if a.quiet { return Output { text: std.bytes.Bytes.new(), code: 1, missed: true } }; "ref $name is not a symbolic ref" }
         .Bad => "No such ref: $name"
     }
-    if !a.json { return Output { text: std.bytes.Bytes.new(), code: 128, note: "fatal: $dead", missed: true } }
-    let w = bgit.json.writer()
-    bgit.render.error_json(bgit.not_found(dead), mut w)
-    Output { text: ended(mut w), code: 128, missed: true }
+    symbolic_miss(a, dead)
 }
 
 // ---- remote -----------------------------------------------------------------------------------------------------------------------
@@ -287,4 +296,25 @@ test "remotes and dates" {
     assert all.len() == 2 && all[0].name == "a.b" && all[1].urls == ["1", "3"] && all[1].pushes == ["4"]
     assert as_written(90) == 130 && as_written(-210) == -330
     assert spaced("2023-11-14T23:43:20+01:30") == "2023-11-14 23:43:20 +0130" && spaced("2023-11-14T22:13:21Z") == "2023-11-14 22:13:21 +0000"
+}
+
+test "symbolic-ref outside repository matches git and marks expected_miss" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bgit-symref")?
+        defer std.r#test.TempDir.close(move tmp)?
+        let plain = tmp.join("plain")?
+        std.sys.Fs.make_dir_all(plain)?
+        for extra in ["HEAD", "-q HEAD", "--short HEAD", "-q --short HEAD"] {
+            let argv: Vec<str> = ["-C", plain.clone(), "symbolic-ref"]
+            for w in extra.split(" ") { argv.push(w.clone()) }
+            let out = symbolic_ref(parse(argv)?)?
+            assert out.code == 128 && out.missed && out.text.len() == 0 && out.note == "fatal: $NO_REPO"
+        }
+        let j = symbolic_ref(parse(["-C", plain.clone(), "--json", "symbolic-ref", "HEAD"])?)?
+        assert j.code == 128 && j.missed && j.note == "" && bgit.util.text(j.text).contains(NO_REPO)
+        assert try {
+            let _ = symbolic_ref(parse(["-C", "$plain/missing", "symbolic-ref", "HEAD"])?)?
+            false
+        } catch { bgit.GitError { code, message } => code == .NotFound && message.starts_with("-C names no folder:") }
+    }
 }
