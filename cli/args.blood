@@ -145,7 +145,7 @@ Example: bgit commit -m \"Fix the parser\" -m \"It dropped the last token.\" --j
 " },
     Command { name: "log", flags: "--limit= --oneline --format= --no-patch -S= --grep= -L= --symbols=", example: "bgit log -n 20", help: "bgit log [--oneline] [-<n>|-n <count>|--limit <count>] [--format=<fmt>] [-S <text>] [--grep <pattern>] [-L <start>,<end>:<file>] [--symbols <name>] [<rev>|<a>..<b>|<a>...<b>|<a> <b>] [-- <path>...]
 
-Git medium output, newest first. --format supports %H, %h, %an, %ae, %ad, %aI, %B and %s.
+Git medium output, newest first. --format supports %H, %h, %an, %ae, %ad, %aI, %at, %P, %p, %B and %s.
 
   --oneline   short id and subject (JSON keeps all fields)
   -<n>, -n <count>, --limit <count>, --limit=<count>   maximum commits (default 50)
@@ -165,7 +165,7 @@ Example: bgit log -n 20 main..topic -- src
 " },
     Command { name: "show", flags: "--full-index --stat --numstat --name-only --name-status --no-patch --format= --output= --force --allow-outside", example: "bgit show HEAD", help: "bgit show [--stat|--numstat|--name-only|--name-status|--no-patch] [--format=<fmt>] [<rev>] [-- <path>...] | bgit show <rev>:<path> [-o <file>]
 
-Formats include %H, %h, %s, %an, %ae, %ad and %B. -s omits the patch. --full-index keeps full object ids.
+Formats include %H, %h, %P, %p, %s, %an, %ae, %ad and %B. -s omits the patch. --full-index keeps full object ids.
 A commit with its patch against its first parent, or one file as it was in a commit.
 
   -o, --output <file>   write the file of <rev>:<path> to <file> (relative to -C) in place of standard output.

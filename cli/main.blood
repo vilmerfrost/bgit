@@ -670,3 +670,45 @@ test "range matches Git on bare triple-dot, rejects invalid dot ranges, and pres
     assert match range(parse(["diff", "HEAD...", "--"])?)? { .Fork { from, to } => from == "HEAD" && to == "HEAD", _ => false }
     assert match range(parse(["diff", "...HEAD", "--"])?)? { .Fork { from, to } => from == "HEAD" && to == "HEAD", _ => false }
 }
+
+test "shallow merge commits suppress parents in for-each-ref, show and log" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("bgit-shallow")?
+        defer std.r#test.TempDir.close(move tmp)?
+        let repo = tmp.join("r")?
+        let wt = tmp.join("wt")?
+        for d in ["$repo/.git/objects/pack", "$repo/.git/refs/heads", "$repo/.git/worktrees/wt", wt.clone()] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("$repo/.git/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n")?
+        let b1 = write_loose(repo, "blob", "line\n")?
+        let t_raw = std.bytes.Bytes.new()
+        t_raw.push_str("100644 f")
+        t_raw.push_byte(0)
+        if bgit.util.oid_hex(b1, 0) is .Some(o) { o.push_raw(mut t_raw) }
+        let t1 = write_loose(repo, "tree", t_raw)?
+        let ghost1: str = "1111111111111111111111111111111111111111"
+        let ghost2: str = "2222222222222222222222222222222222222222"
+        let merge = write_loose(repo, "commit", "tree $t1\nparent $ghost1\nparent $ghost2\nauthor A <a@x> 1700000000 +0000\ncommitter C <c@x> 1700000000 +0000\n\nmerge tip\n")?
+        std.sys.write_text("$repo/.git/refs/heads/main", "$merge\n")?
+        std.sys.write_text("$repo/.git/shallow", "$merge\n")?
+        std.sys.write_text("$repo/.git/worktrees/wt/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("$repo/.git/worktrees/wt/commondir", "../..\n")?
+        std.sys.write_text("$repo/.git/worktrees/wt/gitdir", "$wt/.git\n")?
+        std.sys.write_text("$wt/.git", "gitdir: $repo/.git/worktrees/wt\n")?
+        let short = merge[..7].clone()
+        for dir in [repo.clone(), wt.clone()] {
+            let fer_full = for_each_ref(parse(["-C", dir.clone(), "for-each-ref", "--format=%(parent)", "refs/heads/main"])?)?
+            assert fer_full.code == 0 && bgit.util.text(fer_full.text) == "\n"
+            let fer_short = for_each_ref(parse(["-C", dir.clone(), "for-each-ref", "--format=%(parent:short)", "refs/heads/main"])?)?
+            assert fer_short.code == 0 && bgit.util.text(fer_short.text) == "\n"
+            let show_med = ask(parse(["-C", dir.clone(), "show", "-s", "HEAD"])?, "")?
+            assert show_med.code == 0 && !bgit.util.text(show_med.text).contains("Merge:")
+            let show_fmt = ask(parse(["-C", dir.clone(), "show", "-s", "--format=%h %p|%P", "HEAD"])?, "")?
+            assert show_fmt.code == 0 && bgit.util.text(show_fmt.text) == "$short |\n"
+            let log_fmt = ask(parse(["-C", dir.clone(), "log", "-n", "1", "--format=%h %p|%P"])?, "")?
+            assert log_fmt.code == 0 && bgit.util.text(log_fmt.text) == "$short |\n"
+            let show_names = ask(parse(["-C", dir.clone(), "show", "--name-only", "--format=", "HEAD"])?, "")?
+            assert show_names.code == 0 && bgit.util.text(show_names.text) == "f\n"
+        }
+    }
+}

@@ -127,7 +127,7 @@ pub fn Repo.log_where(mut r: Repo, o: LogOptions, f: LogFilter, says: str -> boo
             if f.symbol is .Some(name) { h.counts.clear(); if !touches(mut r, mut h, list, name)? { continue } }
         }
         if out.commits.len() == o.limit { out.truncated = true; break }
-        out.commits.push(entry_of(oid, b)?)
+        out.commits.push(entry_of(oid, b, r.graph.is_shallow(oid))?)
     }
     let held = std.mem.take(mut h.withheld).into_entries()
     held.sort_by { x, y => std.text.cmp(x.0, y.0) }
@@ -191,7 +191,7 @@ pub fn Repo.log_lines(mut r: Repo, o: LogOptions, lines: str, path: str) -> Log 
             if hits.len() > 0 {
                 if out.commits.len() == o.limit { out.truncated = true; return out }
                 r.store.want(cur, bgit.odb.COMMIT, mut raw)?
-                let e = entry_of(cur, raw)?
+                let e = entry_of(cur, raw, r.graph.is_shallow(cur))?
                 let left = bgit.patch.Side { short: abbreviate(mut r, old.oid, .None)?, mode: old.mode, oid: old.oid, data: std.bytes.Bytes.from_vec(text.clone()) }
                 let right = bgit.patch.Side { short: abbreviate(mut r, ent.oid, .None)?, mode: ent.mode, oid: ent.oid, data: std.bytes.Bytes.from_vec(data.clone()) }
                 if old.mode == 0 { left.short = "0".repeat(right.short.len()) }

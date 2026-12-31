@@ -74,7 +74,7 @@ Give the count once. Missing, invalid or repeated counts exit 2. `diff --stat` a
 Choose one diff output mode. `--cached` and `--staged` compare the index with a revision, defaulting to HEAD.
 `diff a...b` starts at a merge base. `log a...b` shows commits unique to either side. `log a b` walks both histories.
 `diff a:file b:file` compares the same path in two commits. `diff` and `show` accept `--full-index` for full patch ids.
-For `show` and `log`, formats include `%H`, `%h`, `%an`, `%ae`, `%ad`, `%aI`, `%at`, `%P`, `%s`, `%B`, `%n`, `%x09` and `%%`.
+For `show` and `log`, formats include `%H`, `%h`, `%an`, `%ae`, `%ad`, `%aI`, `%at`, `%P`, `%p`, `%s`, `%B`, `%n`, `%x09` and `%%`.
 `show -s` omits the patch. `--oneline` keeps the full log JSON.
 
 Bare `bgit status` includes the branch. With `--porcelain`, `--porcelain=v1`, `--short`, `-s` or `-z`, add `-b` or `--branch`

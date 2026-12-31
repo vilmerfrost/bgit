@@ -158,9 +158,11 @@ fn walked(mut r: Repo, o: LogOptions, most: u64) -> (bgit.util.Oid, Option<bgit.
 }
 
 /// The commit `raw` as a line of a log.
-fn entry_of(oid: bgit.util.Oid, raw: [u8]) -> LogEntry fails { GitError } {
+fn entry_of(oid: bgit.util.Oid, raw: [u8], shallow: bool) -> LogEntry fails { GitError } {
     let c = bgit.commit.shown(raw)
-    LogEntry { oid, parents: bgit.graph.decode(raw)?.parents.clone(), author: c.author.name.clone(), email: c.author.email.clone(), date: c.author.date.clone(), subject: c.subject.clone() }
+    let decoded = bgit.graph.decode(raw)?
+    if shallow { decoded.parents.clear() }
+    LogEntry { oid, parents: decoded.parents.clone(), author: c.author.name.clone(), email: c.author.email.clone(), date: c.author.date.clone(), subject: c.subject.clone() }
 }
 
 /// `git log`, the newest commit first.
@@ -171,7 +173,7 @@ pub fn Repo.log(mut r: Repo, o: LogOptions) -> Log needs { std.sys.Fs } fails { 
     for oid in found {
         if commits.len() == o.limit { break }
         r.store.want(oid, bgit.odb.COMMIT, mut b)?
-        commits.push(entry_of(oid, b)?)
+        commits.push(entry_of(oid, b, r.graph.is_shallow(oid))?)
     }
     Log { tip, base, commits, truncated: found.len() > o.limit }
 }
@@ -313,6 +315,7 @@ pub fn Repo.show(mut r: Repo, rev: str) -> Shown needs { std.sys.Fs } fails { Gi
 pub fn Repo.show_paths(mut r: Repo, rev: str, paths: Vec<str>, include_patch: bool) -> Shown needs { std.sys.Fs } fails { GitError } {
     let (tags, o, b) = show_target(mut r, rev)?
     let c = bgit.graph.decode(b)?
+    if r.graph.is_shallow(o) { c.parents.clear() }
     if !include_patch {
         return Shown { tags, oid: o, tree: c.tree, parents: c.parents.clone(), text: bgit.commit.shown(b), diff: Diff { patch: std.bytes.Bytes.new(), withheld: [] } }
     }
@@ -370,6 +373,7 @@ fn changes(mut r: Repo, mut t: bgit.work.Tree, g: Range, spec: bgit.spec.Spec) -
             let raw: Vec<u8> = []
             r.store.want(o, bgit.odb.COMMIT, mut raw)?
             let c = bgit.graph.decode(raw)?
+            if r.graph.is_shallow(o) { c.parents.clear() }
             let x = if c.parents.len() > 0 { r.graph.tree(mut r.store, c.parents[0])? } else { bgit.odb.EMPTY_TREE }
             bgit.delta.between(mut r.store, x, c.tree, spec)?
         }

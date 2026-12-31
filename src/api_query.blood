@@ -244,6 +244,7 @@ pub struct RefPlan {
     has_stamps: bool
     head: str
     least: u64
+    shallow: Set<bgit.util.Oid>
     q: RefQuery
 }
 
@@ -294,7 +295,8 @@ pub fn Repo.ref_plan(mut r: Repo, q: RefQuery) -> RefPlan needs { std.sys.Fs } f
     if q.limit > 0 && entries.len() > q.limit { entries.truncate(q.limit) }
     let least = if q.id || q.parents { std.num.clamp(q.least ?? digits_for(r.store.packed_count()?), 4, 40) } else { 0 }
     let head: str = r.refs.head()?.branch ?? ""
-    RefPlan { all, entries, has_stamps: by_date, head, least, q: q.clone() }
+    let shallow = if q.parents || (q.told && !q.dates_only) { bgit.graph.shallow_set(r.place.common)? } else { Set.new() }
+    RefPlan { all, entries, has_stamps: by_date, head, least, shallow, q: q.clone() }
 }
 
 /// Materialize one row of a `RefPlan`, reusing `buf` for object reads without populating the object cache.
@@ -313,6 +315,7 @@ pub fn Repo.ref_at(mut r: Repo, p: RefPlan, pos: u64, mut buf: Vec<u8>) -> RefRo
                 let got = r.store.read_uncached(n.oid, mut buf)?
                 if got == 0 { fail corrupt("$name names an object that is missing") }
                 row.told = told_by(got, buf)
+                if p.shallow.contains(n.oid) { row.told.parents.clear() }
             }
         }
     } else if p.q.told || p.q.parents {
@@ -323,6 +326,7 @@ pub fn Repo.ref_at(mut r: Repo, p: RefPlan, pos: u64, mut buf: Vec<u8>) -> RefRo
             let got = r.store.read_uncached(n.oid, mut buf)?
             if got == 0 { fail corrupt("$name names an object that is missing") }
             row.told = if p.q.dates_only && !p.q.parents { stamps_told(object_stamps(got, buf)) } else { told_by(got, buf) }
+            if p.shallow.contains(n.oid) { row.told.parents.clear() }
         }
     } else if p.q.kind {
         let kind = r.store.kind_of(n.oid)?

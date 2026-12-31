@@ -74,9 +74,8 @@ pub fn decode(b: [u8]) -> Commit fails { bgit.GitError } {
     Commit { tree, parents, date }
 }
 
-/// Forget what a former request marked, and read which commits a shallow clone cuts. `swapped`: refs/replace is in use.
-pub fn Graph.open(mut g: Graph, common: str, swapped: bool) needs { std.sys.Fs } fails { bgit.GitError } {
-    if bgit.disk.look("$common/info/grafts") is .Some(_) { fail bgit.unsupported("the repository has grafts") }
+/// Read the shallow boundary commits from `$common/shallow`. Returns an empty set when no shallow file exists.
+pub fn shallow_set(common: str) -> Set<bgit.util.Oid> needs { std.sys.Fs } fails { bgit.GitError } {
     let raw = bgit.disk.admin_file("$common/shallow", 1 << 24, .Any)?
     let cut: Set<bgit.util.Oid> = Set.new()
     if raw is .Some(b) {
@@ -87,6 +86,16 @@ pub fn Graph.open(mut g: Graph, common: str, swapped: bool) needs { std.sys.Fs }
             i += 41
         }
     }
+    cut
+}
+
+/// Whether `o` is a shallow boundary commit whose parents are grafted away.
+pub fn Graph.is_shallow(g: Graph, o: bgit.util.Oid) -> bool { g.shallow.contains(o) }
+
+/// Forget what a former request marked, and read which commits a shallow clone cuts. `swapped`: refs/replace is in use.
+pub fn Graph.open(mut g: Graph, common: str, swapped: bool) needs { std.sys.Fs } fails { bgit.GitError } {
+    if bgit.disk.look("$common/info/grafts") is .Some(_) { fail bgit.unsupported("the repository has grafts") }
+    let cut = shallow_set(common)?
     let other = false
     // The commit-graph knows neither cuts nor replacements.
     if swapped || cut.len() > 0 { other = true; g.files.drop() } else { other = g.files.open(common)? }

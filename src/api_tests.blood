@@ -293,3 +293,41 @@ test "MemFs: what init refuses leaves nothing" {
         assert no_init("/w/x", "", "[init]\ndefaultObjectFormat = SHA1\n[core]\nsharedRepository = false\n")? == ""
     }
 }
+
+test "MemFs: shallow merge commits hide grafted-away parents across refs, log, show and worktrees" {
+    provide { std.sys.MemFs } {
+        made()?
+        let blob = loose("blob", "hello\n")?
+        let tree_raw = std.bytes.Bytes.new()
+        tree_raw.push_str("100644 f")
+        tree_raw.push_byte(0)
+        if bgit.util.oid_hex(blob, 0) is .Some(o) { o.push_raw(mut tree_raw) }
+        let top = loose("tree", tree_raw)?
+        let ghost1: str = "1111111111111111111111111111111111111111"
+        let ghost2: str = "2222222222222222222222222222222222222222"
+        let merge = loose("commit", "tree $top\nparent $ghost1\nparent $ghost2\nauthor A <a@x> 1700000000 +0000\ncommitter C <c@x> 1700000000 +0000\n\nmerge tip\n")?
+        std.sys.write_text("/r/.git/refs/heads/main", "$merge\n")?
+        std.sys.write_text("/r/.git/shallow", "$merge\n")?
+        // Linked worktree sharing commondir/shallow.
+        for d in ["/r/.git/worktrees/wt", "/wt"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("/r/.git/worktrees/wt/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("/r/.git/worktrees/wt/commondir", "../..\n")?
+        std.sys.write_text("/r/.git/worktrees/wt/gitdir", "/wt/.git\n")?
+        std.sys.write_text("/wt/.git", "gitdir: /r/.git/worktrees/wt\n")?
+        for root in ["/r", "/wt"] {
+            let r = open(root, Options {})?
+            defer close(move r)
+            let plan = r.ref_plan(RefQuery { patterns: ["refs/heads/main"], parents: true })?
+            let buf: Vec<u8> = []
+            assert plan.len() == 1 && r.ref_at(plan, 0, mut buf)?.told.parents.len() == 0
+            let l = r.log(LogOptions { limit: 5 })?
+            assert l.commits.len() == 1 && l.commits[0].parents.len() == 0
+            let s_meta = r.show_paths("HEAD", [], false)?
+            assert s_meta.parents.len() == 0
+            let s_full = r.show("HEAD")?
+            assert s_full.parents.len() == 0 && bgit.util.text(s_full.diff.patch).contains("+hello\n")
+            let files = r.changed_files(.Single { rev: "HEAD" }, [])?
+            assert files.len() == 1 && files[0].path == "f" && files[0].status == "A"
+        }
+    }
+}

@@ -10,11 +10,11 @@ const FIELDS: str = " refname refname:short objectname objectname:short objectty
 /// Behind `committerdate`, `authordate`, `taggerdate` and `creatordate`; none is git's usual form.
 const DATES: str = " default iso iso8601 iso-strict iso8601-strict short unix raw "
 
-/// How many digits `short=N` asks for (Git requires a positive integer).
+/// How many digits `short=N` asks for (Git requires a positive integer; values above i32::MAX wrap or overflow in Git).
 fn short_len(form: str) -> Option<u64> {
     if !form.starts_with("short=") { return .None }
     let .Some(n) = bgit.util.decimal(form[6..]) else { return .None }
-    if n == 0 { .None } else { .Some(n) }
+    if n == 0 || n > 2147483647 { .None } else { .Some(n) }
 }
 
 /// Whether bgit has the field, with what stands behind its colon.
@@ -233,12 +233,12 @@ fn for_each_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgi
 }
 
 test "a format of for-each-ref" {
-    for (text, want) in [("%(refname)", "refname"), ("a%%b%41%zz%", "'a%bA%zz%'"), ("%(objectname) x%(refname:short)", "objectname|' x'|refname:short"), ("", ""), ("%(committerdate:iso8601)%(HEAD)", "committerdate:iso8601|HEAD"), ("%(refname:lstrip=2)", "refname:lstrip=2"), ("%(objectname:short=9)|%(parent)|%(parent:short)|%(parent:short=5)", "objectname:short=9|'|'|parent|'|'|parent:short|'|'|parent:short=5")] {
+    for (text, want) in [("%(refname)", "refname"), ("a%%b%41%zz%", "'a%bA%zz%'"), ("%(objectname) x%(refname:short)", "objectname|' x'|refname:short"), ("", ""), ("%(committerdate:iso8601)%(HEAD)", "committerdate:iso8601|HEAD"), ("%(refname:lstrip=2)", "refname:lstrip=2"), ("%(objectname:short=9)|%(parent)|%(parent:short)|%(parent:short=5)|%(objectname:short=2147483647)", "objectname:short=9|'|'|parent|'|'|parent:short|'|'|parent:short=5|'|'|objectname:short=2147483647")] {
         let said: Vec<str> = []
         for p in format(text)? { match p { .Text { s } => said.push("'${bgit.util.text(s)}'"), .Field { name } => said.push(name.clone()) } }
         assert std.text.join(said, "|") == want
     }
-    for bad in ["%(", "%(refname", "%(tree)", "%()", "%(refname refname:short)", "%(refname:strip=-2)", "%(refname:strip=)", "%(if)", "%(committerdate:relative)", "%(committerdate:)", "%(subject:sanitize)", "%(objectname:lstrip=1)", "%(objectname:short=0)", "%(objectname:short=abc)", "%(parent:short=0)", "%(parent:short=-1)"] { assert try { let _ = format(bad)?; false } catch { bgit.GitError { code, .. } => code == .BadArgs } }
+    for bad in ["%(", "%(refname", "%(tree)", "%()", "%(refname refname:short)", "%(refname:strip=-2)", "%(refname:strip=)", "%(if)", "%(committerdate:relative)", "%(committerdate:)", "%(subject:sanitize)", "%(objectname:lstrip=1)", "%(objectname:short=0)", "%(objectname:short=abc)", "%(objectname:short=2147483648)", "%(objectname:short=4294967296)", "%(parent:short=0)", "%(parent:short=-1)", "%(parent:short=2147483648)", "%(parent:short=4294967296)"] { assert try { let _ = format(bad)?; false } catch { bgit.GitError { code, .. } => code == .BadArgs } }
 }
 
 test "fields of a ref" {

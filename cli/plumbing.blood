@@ -100,14 +100,19 @@ fn wary(r: bgit.Repo) -> bool needs { std.sys.Env, std.sys.Fs } fails { bgit.Git
     bgit.config.truth(bgit.config.Entry { key: "core.warnAmbiguousRefs", value: v, bare: false })?
 }
 
-/// core.abbrev: none for as many digits as the size of the repository asks for; more than 40 for whole ids.
-fn digits(r: bgit.Repo) -> Option<u64> needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
-    let v = std.text.ascii_lower_str(r.setting(user()?, "core.abbrev")? ?? "auto")
+/// Parse `core.abbrev` matching Git's `git_parse_signed` (base 0: octal `010`, hex `0x10`, decimal `10`, optional k/m/g).
+fn parse_abbrev(raw: str) -> Option<u64> fails { bgit.GitError } {
+    let v = std.text.ascii_lower_str(raw)
     if v == "auto" { return .None }
     if v == "no" || v == "off" || v == "false" { return .Some(64) }
-    let n = bgit.util.decimal(v) ?? 0
+    let .Some(n) = whole(v, 2147483647) else { fail bgit.corrupt("the Git config has a bad core.abbrev") }
     if n < 4 { fail bgit.corrupt("the Git config has a bad core.abbrev") }
-    .Some(n)
+    .Some(n.to_u64())
+}
+
+/// core.abbrev: none for as many digits as the size of the repository asks for; more than 40 for whole ids.
+fn digits(r: bgit.Repo) -> Option<u64> needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
+    parse_abbrev(r.setting(user()?, "core.abbrev")? ?? "auto")?
 }
 
 /// Print one revision the way the flags before it say.
@@ -350,4 +355,16 @@ fn rev_parse(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgit.G
         shown(mut r, mut p, word, f)?
     }
     told(a, p, "", 0)
+}
+
+test "core.abbrev parses auto, booleans, decimal, octal and hex like Git" {
+    assert parse_abbrev("auto")? is .None
+    assert parse_abbrev("AUTO")? is .None
+    for off in ["no", "off", "false", "NO"] { assert parse_abbrev(off)? == Option.Some(64u64) }
+    for (raw, want) in [("4", 4u64), ("10", 10), ("04", 4), ("07", 7), ("010", 8), ("012", 10), ("0x10", 16), ("0X10", 16), ("0x4", 4), ("+10", 10), ("1k", 1024), ("40", 40)] {
+        assert parse_abbrev(raw)? == Option.Some(want)
+    }
+    for bad in ["", "0", "3", "03", "0x0", "-1", "-10", "08", "09", "true", "yes", "010x", "2147483648"] {
+        assert try { let _ = parse_abbrev(bad)?; false } catch { bgit.GitError { code, .. } => code == .Corrupt }
+    }
 }
