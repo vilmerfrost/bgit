@@ -699,7 +699,7 @@ Only check 35 has a time limit: one second for a cold answer. A child that hangs
 | 31 | A checkout of 3,780 files, looked at by many threads, in random states: status and diffs as Git's |
 | 32 | `blame` on random histories with renames, merges and edits that are not committed: Git's text, commits and source lines; secrets are refused. Configured mailmaps and unborn bare HEAD |
 | 33 | A pack cut in place under an open repository: a clean error, and right answers once it is whole again |
-| 34 | Review ids, stale commits, receipts, stacked folders, branch and worktree discovery, configuration, URLs, history, diff formats, whitespace and help |
+| 34 | Branch review through guarded commit: symbol diffs, clean and conflicting trial merges without writes, fenced staging, stale reviews, hooks and strict fsck. Also receipts, stacked folders, branch and worktree discovery, configuration, URLs, history, diff formats, whitespace and help |
 | 35 | `ls-files`, `for-each-ref`, joined short flags, `diff` of bare paths, `log -S`, `--grep` and `-L` as Git answers; `trial-merge` as `git merge-tree`; `stash`, `amend`, `reset --soft` and `--prune-merged` in twin repositories; guards and dry runs that change nothing; pages of hunks with cursors; 13 cold answers on 6,000 files, each within a second |
 
 `--seed` and `--rounds` make checks 11, 17, 25, 31 and 32 fuzzers. The run always removes its folders, also after a failure; the line of a failed

@@ -13,8 +13,95 @@ const REVIEW: str = r#"same() {
     fi
     echo ok
 }
+# Start below GIT_CEILING_DIRECTORIES so Git stops before a possible /tmp mount boundary.
+mkdir outside
+(cd outside && same rev-parse HEAD)
+
+# Review two branches, then stage and commit against the same reviewed checkout.
+(
+    git init -q -b main review
+    cd review
+    scale() {
+        printf 'def scale(x):\n    return x * %s\n' "$1" >calc.py
+    }
+    scale 1
+    git add calc.py
+    git commit -qm base
+    git branch clean
+    git checkout -qb feature
+    scale 2
+    git commit -qam double
+    git checkout -q clean
+    echo example >notes
+    git add notes
+    git commit -qm notes
+    git checkout -q main
+    scale 3
+    git commit -qam triple
+    head=$(git rev-parse HEAD)
+    old=$(git write-tree)
+    "$BGIT" status --json >../status
+    grep -Fq '"clean":true' ../status
+    grep -Fq "\"head\":\"$head\"" ../status
+    grep -Fq "\"index_tree\":\"$old\"" ../status
+    same merge-base main feature
+    same diff --numstat main...feature
+    same log --format=%H main..feature
+    "$BGIT" lane-diff main feature --json >../lane
+    grep -Fq '"name":"calc.scale"' ../lane
+    "$BGIT" diff --by-symbol main...feature --json >../symbols
+    grep -Fq '"symbol":"calc.scale"' ../symbols
+
+    cp -R . ../before
+    "$BGIT" trial-merge main clean --json >../merged
+    rc=0
+    "$BGIT" trial-merge main feature --json >../conflict || rc=$?
+    test "$rc" = 1
+    diff -r ../before .
+    tree=$(git merge-tree --write-tree main clean)
+    grep -Fq "\"tree\":\"$tree\"" ../merged
+    grep -Fq '"path":"calc.py"' ../conflict
+    rc=0
+    git merge-tree --write-tree --name-only main feature >../paths || rc=$?
+    test "$rc" = 1
+    grep -Fxq calc.py ../paths
+
+    export BGIT_LOCK_FENCE=1
+    echo FAKE=fixture >.env
+    for flag in '' --no-fence; do
+        rc=0
+        "$BGIT" add $flag .env 2>../err || rc=$?
+        test "$rc" = 3
+        test "$(git write-tree)" = "$old"
+    done
+    scale 4
+    "$BGIT" add calc.py
+    touch 'new file'
+    same status --porcelain
+    git show :calc.py >../staged
+    cmp calc.py ../staged
+    staged=$(git write-tree)
+    stale() {
+        rc=0
+        "$BGIT" commit --expected-head "$1" --expected-tree "$2" -m stale 2>../err || rc=$?
+        test "$rc" = 2
+        test "$(git rev-parse HEAD)" = "$head"
+        test "$(git write-tree)" = "$staged"
+    }
+    stale "$head" "$old"
+    stale "$(git rev-parse feature)" "$staged"
+    mkdir -p .git/hooks
+    printf '#!/bin/sh\necho ran >>../hooks\nexit 1\n' >.git/hooks/pre-commit
+    chmod +x .git/hooks/pre-commit
+    git commit -qm blocked && exit 1
+    test "$(cat ../hooks)" = ran
+    "$BGIT" commit --expected-head "$head" --expected-tree "$staged" -m accepted >../accepted
+    test "$(cat ../hooks)" = ran
+    test "$(git rev-parse HEAD^)" = "$head"
+    test "$(git rev-parse HEAD^{tree})" = "$staged"
+    git fsck --full --strict >/dev/null
+)
 git init -q -b main w
-same rev-parse HEAD
 same -C w branch --show-current
 cd w
 mkdir d
