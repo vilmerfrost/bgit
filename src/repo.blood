@@ -108,7 +108,7 @@ test "MemFs: checkouts, worktrees and strangers" {
         assert c.top == "" && c.common == "/w/bare.git" && c.root == "/w/bare.git"
         assert find("/w/repo/m")?.gitdir == "/w/repo/.git/modules/m"
         for to in ["/w/repo/.git", "/w/repo/.git/worktrees/side", "/w/repo/.git/modules/m"] {
-            std.sys.write_text("/w/thief/.git", "gitdir: $to\n")?
+            std.sys.Fs.write_atomic("/w/thief/.git", "gitdir: $to\n")?
             assert try { let _ = find("/w/thief")?; false } catch { bgit.GitError { code, .. } => code == .Refused }
         }
         std.sys.Fs.symlink("/w/repo/.git", "/w/link/.git")?

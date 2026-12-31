@@ -401,7 +401,7 @@ fn names(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Process } fail
     status_formats(l)?
     let _ = bgit.cli.lab.sh(l, NAMES_IN, [])?
     let asked = asked_same(l, "$TELL$ASK_NAMES", "ls-files")?
-    let left = left_to_git(l, "w", ["ls-files -t", "ls-files -k", "ls-files --eol", "ls-files --others --directory", "ls-files -o -x a", "ls-files --deduplicate", "ls-files :/a", "ls-files :!a", "ls-files *.c/", "ls-files ../..", "ls-files --with-tree=HEAD"])? + left_to_git(l, "b.git", ["ls-files"])? + left_to_git(l, "w/.git", ["ls-files"])?
+    let left = left_to_git(l, "w", ["ls-files -t", "ls-files -k", "ls-files --eol", "ls-files --others --directory", "ls-files -o -x a", "ls-files :/a", "ls-files :!a", "ls-files *.c/", "ls-files ../..", "ls-files --with-tree=HEAD"])? + left_to_git(l, "b.git", ["ls-files"])? + left_to_git(l, "w/.git", ["ls-files"])?
     let states: u64 = 0
     let _ = bgit.cli.lab.sh(l, "cp -R w staged; git -C staged/sub checkout -q HEAD~1; git -C staged add sub; cp -R w moved; git -C moved/sub checkout -q HEAD~1; cp -R w dirty; echo x > dirty/sub/x; cp -R moved plainsub; rm plainsub/.gitmodules", [])?
     for at in ["w", "x", "nq", "staged", "moved", "dirty", "plainsub", "none"] {

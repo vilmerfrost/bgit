@@ -11,11 +11,30 @@ c=0; "$BGIT" "$@" > ../off.out 2> ../off.err < /dev/null || c=$?; BLOODTOOLS_TEL
 d=0; BLOODTOOLS_TELEMETRY=1 "$BGIT" "$@" > ../on.out 2> ../on.err < /dev/null || d=$?; test $c = $d; cmp ../off.out ../on.out; cmp ../off.err ../on.err; echo $c"#
 
 fn recording(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { bgit.cli.lab.Broken } {
-    let _ = bgit.cli.lab.sh(l, "git init -q -b main w; cd w; echo 1 > a; git add a; git commit -qm 1; git checkout -q --orphan private; git commit -qm 2; echo 2 > a; echo private > private; mkdir d", [])?
-    let lines: [(str, str, u8); 21] = [("config --get private.x", "config", 1), ("rev-parse -q --verify private/x", "rev-parse", 1), ("ls-files --error-unmatch private/x", "ls-files", 1), ("merge-base --is-ancestor main private", "merge-base", 1), ("status", "status", 0), ("status --json", "status", 0), ("log --json", "log", 0), ("show HEAD:a", "show", 0), ("merge-base main private", "merge-base", 1), ("commit -q --allow-empty -m private", "commit", 0),
-        ("commit -q --allow-empty -F private", "commit", 0), ("commit -F private/x --json", "commit", 2), ("rev-parse HEAD", "rev-parse", 0), ("rev-parse --verify private/x", "rev-parse", 128), ("init private", "init", 2), ("commit --help", "commit", 0), ("--help", "help", 0), ("--version", "version", 0), ("", "help", 2), ("private", "", 2), ("-C private status", "status", 2)]
+    let _ = bgit.cli.lab.sh(l, "git init -q -b main w; cd w; echo 1 > a; git add a; git commit -qm 1; git checkout -q --orphan private; git commit -qm 2; echo 2 > a; echo private > private; mkdir d; cd ..; cp -R w det; git -C det checkout -q --detach; mkdir outside", [])?
+    let lines: [(str, str, u8, bool); 29] = [
+        ("config --get private.x", "config", 1, true),
+        ("rev-parse -q --verify private/x", "rev-parse", 1, true),
+        ("rev-parse --verify private/x", "rev-parse", 128, true),
+        ("rev-parse --abbrev-ref private/x", "rev-parse", 128, true),
+        ("-C ../outside rev-parse --show-toplevel", "rev-parse", 128, true),
+        ("-C ../outside branch --show-current", "branch", 128, true),
+        ("-C ../det symbolic-ref --short HEAD", "symbolic-ref", 128, true),
+        ("-C ../det symbolic-ref -q HEAD", "symbolic-ref", 1, true),
+        ("symbolic-ref private/x", "symbolic-ref", 128, true),
+        ("ls-files --error-unmatch private/x", "ls-files", 1, true),
+        ("merge-base --is-ancestor main private", "merge-base", 1, true),
+        ("merge-base main private", "merge-base", 1, true),
+        ("diff --quiet", "diff", 1, true),
+        ("diff --exit-code --name-only", "diff", 1, true),
+        ("status", "status", 0, false), ("status --json", "status", 0, false), ("log --json", "log", 0, false), ("show HEAD:a", "show", 0, false),
+        ("commit -q --allow-empty -m private", "commit", 0, false),
+        ("commit -q --allow-empty -F private", "commit", 0, false), ("commit -F private/x --json", "commit", 2, false),
+        ("rev-parse HEAD", "rev-parse", 0, false),
+        ("init private", "init", 2, false), ("commit --help", "commit", 0, false), ("--help", "help", 0, false), ("--version", "version", 0, false), ("", "help", 2, false), ("private", "", 2, false), ("-C private status", "status", 2, false),
+    ]
     for i in 0..lines.len() {
-        let (line, cmd, want) = lines[i]
+        let (line, cmd, want, miss) = lines[i]
         let words: Vec<str> = ["log$i"]
         if line.len() > 0 { for w in line.split(" ") { words.push(w.clone()) } }
         let code = bgit.cli.lab.sh(l, TWICE, words)?.trim().clone()
@@ -25,8 +44,8 @@ fn recording(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Fs, std.sy
         need(text.ends_with("}\n") && text.split("\n").len() == 2 && !text.contains("private"), "`$line` leaves: $text")?
         let size = bgit.cli.lab.read(l, "on.out")?.len()
         need(e.tool == "bgit" && e.cmd == cmd && e.project == "w" && e.exit == want && e.out_bytes == size && e.est_tokens == (size + 3) / 4 && e.ts > 0 && e.us > 0 && e.rss_kb > 0, "`$line` gave $size bytes and leaves: $text")?
-        // The answer "no" is no failure of the tool.
-        need(text.contains("\"outcome\":\"expected_miss\"") == (want == 1), "`$line` ends with $want, and the log says: $text")?
+        // Expected read-only probe misses (exit 1 or 128) are classified as expected_miss, not tool errors.
+        need(text.contains("\"outcome\":\"expected_miss\"") == miss, "`$line` ends with $want (miss=$miss), and the log says: $text")?
     }
     // The usual place, and a log that cannot be written: a folder, a link. Neither is a matter for the answer.
     let _ = bgit.cli.lab.sh(l, r#"cd w; export BLOODTOOLS_TELEMETRY=1; mkdir ../home; HOME="$PWD/../home" "$BGIT" status > ../out; test "$(wc -l < ../home/.cache/bloodtools/telemetry.jsonl | tr -d ' ')" = 1

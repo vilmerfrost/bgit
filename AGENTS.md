@@ -114,7 +114,7 @@ The public API and every difference from Git stand in [README.md](README.md). Ch
   its one way out. `label` (`cli/args.blood`) gives a word of `COMMANDS`, `help`, `version` or nothing: never pass on a word of the
   user. It changes no answer and no exit code, and `--help` does not speak of it. The torture children run with
   `BLOODTOOLS_TELEMETRY=0`; check 26 turns it on.
-- An expected "no" is `btelemetry.Outcome.ExpectedMiss` with exit code 1 (`missed` in `cli/main.blood`). Check 26 reads the log.
+- An expected "no" is `btelemetry.Outcome.ExpectedMiss` (`missed` in `cli/main.blood`): exit code 1 (`config --get`, `rev-parse --verify -q`, `symbolic-ref -q`, `ls-files --error-unmatch`, `merge-base`, `diff --quiet`/`--exit-code`, `merge-tree`/`trial-merge`) and read-only exit 128 probes (`rev-parse`, `symbolic-ref`, `branch --show-current` outside a repo). Check 26 reads the log.
 - An error message never holds file content.
 - No test has a tight time limit. A watchdog against a hang waits 5,000 ms or more. Check 35 alone limits a cold answer, to one second.
 - Fixtures never delete: each case gets a folder of its own, and the run removes its one temporary folder at the end, whether the

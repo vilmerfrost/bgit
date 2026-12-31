@@ -72,6 +72,12 @@ pub fn graph_open(d: bgit.DiffStat, open: bool, mut out: std.bytes.Bytes) {
         }
         out.push_byte('\n')
     }
+    shortstat(d, mut out)
+}
+
+/// Summary line of `git diff --shortstat` (empty when no files changed).
+pub fn shortstat(d: bgit.DiffStat, mut out: std.bytes.Bytes) {
+    if d.files.len() == 0 { return }
     out.push_str(" ${d.files.len()} ${if d.files.len() == 1 { "file" } else { "files" }} changed")
     let zero = d.insertions == 0 && d.deletions == 0
     if zero || d.insertions > 0 { out.push_str(", ${d.insertions} ${if d.insertions == 1 { "insertion" } else { "insertions" }}(+)") }
@@ -103,4 +109,13 @@ test "diffstat respects core.quotePath=false and multibyte columns" {
     let quoted = std.bytes.Bytes.new()
     graph(d, mut quoted)
     assert bgit.util.text(quoted).contains("\"caf\\303\\251.txt\"")
+    let short = std.bytes.Bytes.new()
+    shortstat(d, mut short)
+    assert bgit.util.text(short) == " 4 files changed, 4 insertions(+)\n"
+    let empty = std.bytes.Bytes.new()
+    shortstat(bgit.DiffStat { files: [], insertions: 0, deletions: 0 }, mut empty)
+    assert empty.len() == 0
+    let zero = std.bytes.Bytes.new()
+    shortstat(bgit.DiffStat { files: [bgit.FileStat { path: "bin", status: "A", added: 0, deleted: 0, binary: true, withheld: .None }], insertions: 0, deletions: 0 }, mut zero)
+    assert bgit.util.text(zero) == " 1 file changed, 0 insertions(+), 0 deletions(-)\n"
 }

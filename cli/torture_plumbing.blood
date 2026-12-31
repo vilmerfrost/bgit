@@ -23,6 +23,10 @@ q --git-path ''; q --path-format=absolute --git-path ''
 while IFS= read -r line; do q $line; done <<'END'
 --show-toplevel --git-dir --absolute-git-dir --git-common-dir --is-inside-work-tree --is-bare-repository
 --is-bare-repository --is-inside-work-tree
+--is-shallow-repository --show-object-format
+--show-object-format=storage
+--show-object-format=input
+--show-object-format=output
 --show-prefix --show-cdup --is-inside-git-dir
 --path-format=absolute --git-dir --git-common-dir --git-path HEAD
 --git-path index --git-path objects/pack --git-path refs/heads/main --git-path logs/HEAD --git-path hooks/pre-commit
@@ -156,7 +160,7 @@ fn plumbing(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Process } f
         need(code == 2 && out == "" && wrong.starts_with("bgit: bad_args: "), "bad handoff for $word: $code $out$wrong")?
         left += 1
     }
-    for line in [":a", "@{2}", "HEAD@{1}", "main..topic", "^HEAD", "HEAD^@", "HEAD^{/x}", "HEAD --", "--all", "--short=x HEAD", "--abbrev-ref=x HEAD", "--path-format=relative --git-dir", "HEAD :a", "ann-0-g0123456", "a --git-dir", "*"] {
+    for line in [":a", "@{2}", "HEAD@{1}", "main..topic", "^HEAD", "HEAD^@", "HEAD^{/x}", "HEAD --", "--all", "--short=x HEAD", "--abbrev-ref=x HEAD", "--path-format=relative --git-dir", "--show-object-format=bad", "HEAD :a", "ann-0-g0123456", "a --git-dir", "*"] {
         let all: Vec<str> = ["rev-parse"]
         for w in line.split(" ") { all.push(w.clone()) }
         let (code, out, wrong) = bgit.cli.lab.tool(l, "n", all)?
@@ -169,6 +173,19 @@ fn plumbing(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Process } f
         let (got, out, wrong) = bgit.cli.lab.tool(l, at, all)?
         need(got == code && wrong == "" && out.starts_with(if code == 0 { "{\"results\":[{\"arg\":\"HEAD\",\"value\":\"" } else { "{\"error\":{\"code\":\"" }), "`rev-parse --json $line` in $at ends with $got: $out$wrong")?
     }
+    let _ = bgit.cli.lab.sh(l, r#"git clone -q --depth=1 "file://$PWD/n" sh_repo && git -C sh_repo worktree add -q -b sh_wt ../sh_wt"#, [])?
+    let shallow_check = r#"T=$1; q() { echo "== $1: $2" >> "$3"; c=0; "$T" -C "$2" rev-parse --is-shallow-repository --show-object-format >> "$3" 2>&1 || c=$?; echo "= $c" >> "$3"; }
+out="$PWD/$2.shallow"; : > "$out"
+q sh_repo sh_repo "$out"; q sh_wt sh_wt "$out"
+: > sh_repo/.git/shallow; q sh_empty sh_repo "$out"
+cat "$out""#
+    let sh_want = bgit.cli.lab.sh(l, shallow_check, ["git", "g"])?
+    let sh_got = bgit.cli.lab.sh(l, "T=\"$$BGIT\"; set -- \"$$T\" b; $shallow_check", [])?
+    need(sh_want == sh_got, "shallow parity mismatch: ${bgit.cli.lab.unlike(sh_want, sh_got)}")?
+    let sh_env = bgit.cli.lab.sh(l, r#"c=0; GIT_SHALLOW_FILE="$PWD/sh_repo/.git/shallow" "$BGIT" -C n rev-parse --is-shallow-repository >/dev/null 2>&1 || c=$?; echo $c"#, [])?.trim().clone()
+    need(sh_env == "4", "GIT_SHALLOW_FILE ended with $sh_env")?
+    let sh_link = bgit.cli.lab.sh(l, r#"cp -R n sh_link; ln -s HEAD sh_link/.git/shallow; c=0; "$BGIT" -C sh_link rev-parse --is-shallow-repository >/dev/null 2>&1 || c=$?; echo $c"#, [])?.trim().clone()
+    need(sh_link == "3", "symlinked shallow ended with $sh_link")?
     let made = asked_same(l, MAKE, "init")?
     let _ = bgit.cli.lab.sh(l, RACE, [])?
     // Refused: the exit code, and not one byte or folder is other than before.

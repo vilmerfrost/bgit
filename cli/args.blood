@@ -181,7 +181,7 @@ JSON of a file: path, oid, executable, symlink, size, encoding (utf-8 or base64)
 replaced and no content
 Example: bgit show HEAD~2:README.md
 " },
-    Command { name: "diff", flags: "--full-index --cached --stat --numstat --name-only --name-status --check --hunk-index --by-symbol --cursor= --limit=", example: "bgit diff --cached", help: "bgit diff [--stat|--numstat|--name-only|--name-status|--check|--hunk-index|--by-symbol] [--cached] [<rev>|<a> <b>|<a>..<b>|<a>...<b>] [[--] <path>...]
+    Command { name: "diff", flags: "--full-index --cached --stat --numstat --shortstat --name-only --name-status --check --quiet --exit-code --no-renames --no-color --color --no-ext-diff --no-patch --patch --null --hunk-index --by-symbol --cursor= --limit=", example: "bgit diff --cached", help: "bgit diff [--stat|--numstat|--shortstat|--name-only|--name-status|--check|--no-patch|--patch|--hunk-index|--by-symbol] [--cached] [--quiet] [--exit-code] [--no-renames] [--no-color|--color=never] [--no-ext-diff] [-z] [<rev>|<a> <b>|<a>..<b>|<a>...<b>] [[--] <path>...]
 
 The patch between the index and the checkout, or between what you name. diff-stat counts the lines of the
 same comparison and changed-files names its files. A file or folder that exists needs no -- before it, as long
@@ -189,10 +189,19 @@ as no revision has its name: bgit diff src/a.c src/b.c. The words behind the fir
 
   --cached, --staged   HEAD or a given revision against the index
   --full-index         use full blob ids in patch headers
+  -p, -u, --patch      output patch format (the default)
+  -s, --no-patch       suppress diff output
   --name-only          paths only (JSON as in bgit changed-files)
   --stat               bar graph and totals
   --numstat            tab-separated added and deleted counts (bgit diff-stat)
+  --shortstat          only the diffstat summary line
   --name-status        change letter and path
+  -z, --null           NUL-terminated unquoted paths with --name-only, --name-status or --numstat
+  --quiet              suppress output and exit 1 when differences exist (implies --exit-code)
+  --exit-code          exit 1 when differences exist, 0 when none
+  --no-renames         disable rename detection (bgit never detects renames)
+  --no-color           disable color output (also --color=never)
+  --no-ext-diff        ignore external diff drivers (bgit never runs them)
   --check              flag whitespace and conflict markers on added lines (exit 2 for issues)
   --hunk-index         one row for each hunk, without its text: where it is, how large, and the function around it
   --by-symbol          the same rows, gathered by symbol
@@ -202,7 +211,7 @@ as no revision has its name: bgit diff src/a.c src/b.c. The words behind the fir
 A cursor holds as long as the comparison gives the same hunks. When something has changed, it is refused with
 exit code 2: start again without it.
 
-JSON: encoding, content (the patch), withheld[{path,why}]. --check gives clean and diagnostics. For --stat see bgit diff-stat --help.
+JSON: encoding, content (the patch), withheld[{path,why}]. --check gives clean and diagnostics. --quiet gives changed. For --stat see bgit diff-stat --help.
 JSON of --hunk-index: files[{path,status,hunks[{id,symbol,kind,old_start,old_lines,new_start,new_lines,added,deleted,
 anchor}]}], count, total, offset, next_cursor, withheld[]. id stays the same when the hunk only moves; anchor is its
 first changed line. JSON of --by-symbol: symbols[{path,symbol,kind,added,deleted,hunks[]}] in place of files
@@ -359,7 +368,7 @@ folder; 3 --bare on the Git folder of a checkout, or a link in the place of a fo
 config.lock is held, or a setting that bgit does not follow
 Example: bgit init -b main app --json
 " },
-    Command { name: "rev-parse", flags: "--path-format --git-path= --show-prefix --show-cdup --is-inside-git-dir --show-toplevel --git-dir --absolute-git-dir --git-common-dir --is-inside-work-tree --is-bare-repository --abbrev-ref --symbolic-full-name --short --verify --quiet --symbolic --show-superproject-working-tree --end-of-options", example: "bgit rev-parse HEAD", help: "bgit rev-parse [<flag>...] [<rev>...]
+    Command { name: "rev-parse", flags: "--path-format --git-path= --show-prefix --show-cdup --is-inside-git-dir --show-toplevel --git-dir --absolute-git-dir --git-common-dir --is-inside-work-tree --is-bare-repository --is-shallow-repository --show-object-format --abbrev-ref --symbolic-full-name --short --verify --quiet --symbolic --show-superproject-working-tree --end-of-options", example: "bgit rev-parse HEAD", help: "bgit rev-parse [<flag>...] [<rev>...]
 
 Where the repository is, and the ids of revisions: one line for each flag and revision, in their order. Text,
 messages and exit codes are those of git rev-parse.
@@ -376,6 +385,8 @@ messages and exit codes are those of git rev-parse.
   --git-common-dir         the Git folder that all worktrees share
   --is-inside-work-tree    true or false
   --is-bare-repository     true or false
+  --is-shallow-repository  true if the repository is shallow, else false
+  --show-object-format     object hash format (storage, input or output: sha1)
   --show-superproject-working-tree   the checkout that has this one as a submodule; nothing without one
   --abbrev-ref             the short name of the refs that follow: --abbrev-ref HEAD is the branch
   --abbrev-ref=strict      one that stands for nothing else; =loose: one that git takes for this ref first
@@ -412,7 +423,7 @@ the lines were in that commit), commits[{sha,author,email,date,subject,boundary}
 what is not committed; boundary: the commit has no parent.
 Example: bgit blame -L 10,+5 HEAD~3 -- src/app.blood
 " },
-    Command { name: "ls-files", flags: "--cached --others --modified --deleted --ignored --stage --unmerged --exclude-standard --full-name --null --error-unmatch", example: "bgit ls-files", help: "bgit ls-files [-c] [-o] [-m] [-d] [-i] [-s] [-u] [--exclude-standard] [--full-name] [-z] [--error-unmatch] [--] [<path>...]
+    Command { name: "ls-files", flags: "--cached --others --modified --deleted --ignored --stage --unmerged --exclude-standard --full-name --null --error-unmatch --deduplicate", example: "bgit ls-files", help: "bgit ls-files [-c] [-o] [-m] [-d] [-i] [-s] [-u] [--exclude-standard] [--full-name] [-z] [--error-unmatch] [--deduplicate] [--] [<path>...]
 
 The files that the index has at or below the folder that bgit works in (-C), or below what you name. Paths are
 printed and read relative to that folder, as git ls-files does. A star in a quoted pattern also takes slashes.
@@ -429,8 +440,9 @@ Short flags combine: -mo, -coz.
   --full-name        paths from the top of the checkout
   -z, --null         a NUL byte behind each path, and no quotes
   --error-unmatch    exit code 1 when a path names nothing
+  --deduplicate      suppress duplicate paths when not showing stage details
 
-A file that two flags ask for stands there twice, as in git.
+A file that two flags ask for stands there twice, as in git (unless --deduplicate is given).
 
 JSON: files[], count, unmatched[]; with -s or -u also entries[{path,mode,sha,stage}]
 Exit code 128: -i without -c or -o, or without --exclude-standard
@@ -574,10 +586,11 @@ fn Args.has(a: Args, flag: str) -> bool { a.flags.contains(flag) }
 
 /// The long name of a flag that the command takes, and the value that stands in the same word.
 fn known(cmd: str, w: str) -> (str, Option<str>) {
-    if cmd == "show" && w == "-s" { return ("--no-patch", .None) }
+    if (cmd == "show" || cmd == "diff") && w == "-s" { return ("--no-patch", .None) }
+    if cmd == "diff" && (w == "-p" || w == "-u") { return ("--patch", .None) }
     if cmd == "status" && w == "-s" { return ("--short", .None) }
     if cmd == "status" && w == "-u" { return ("--untracked-files", .None) }
-    if w == "-z" && (cmd == "status" || cmd == "config" || cmd == "ls-files") { return ("--null", .None) }
+    if w == "-z" && (cmd == "status" || cmd == "config" || cmd == "ls-files" || cmd == "diff") { return ("--null", .None) }
     match "$cmd $w" {
         "status -b" => return ("--branch", .None)
         "config -l" => return ("--list", .None)
@@ -694,13 +707,13 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
         let takes = flag == "-C" || own.contains(" $flag= ")
         let plain = flag == "--json" || flag == "--no-fence" || own.contains(" $flag ")
         if !takes && !plain { fail bgit.bad_args(if c is .None { "there is no flag $w" } else { "$cmd has no flag $w" }) }
-        let one: str = if flag.starts_with("-u") { "--untracked-files" } else { flag.clone() }
+        let one: str = if flag.starts_with("-u") { "--untracked-files" } else if cmd == "diff" && flag == "--color" { "--no-color" } else { flag.clone() }
         if !seen.insert(one) && !" -C --message -c --git-path --sort --grep ".contains(" $flag ") { fail bgit.bad_args("the flag $w stands there twice") }
         let value: str = ""
         if takes {
             if inside is .Some(v) { value = v.clone() }
             else { if i >= list.len() { fail bgit.bad_args("$w needs a value") }; value = list[i].clone(); i += 1 }
-        } else if !(inside is .None) && flag != "--porcelain" && flag != "--untracked-files" && flag != "--ignore-submodules" && !(cmd == "rev-parse" && (flag == "--short" || flag == "--path-format" || flag == "--abbrev-ref")) { fail bgit.bad_args("$flag takes no value") }
+        } else if !(inside is .None) && flag != "--porcelain" && flag != "--untracked-files" && flag != "--ignore-submodules" && !(cmd == "diff" && flag == "--color") && !(cmd == "rev-parse" && (flag == "--short" || flag == "--path-format" || flag == "--abbrev-ref" || flag == "--show-object-format")) { fail bgit.bad_args("$flag takes no value") }
         match flag {
             "-C" => {
                 if value != "" {
@@ -716,6 +729,8 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
             "--initial-branch" => { a.branch = .Some(value) }
             "-c" => a.configs.push(value)
             "--path-format" => { if (inside ?? "") != "absolute" { fail bgit.bad_args("$w needs --path-format=absolute") } }
+            "--show-object-format" => { let m = inside ?? "storage"; if m != "storage" && m != "input" && m != "output" { fail bgit.bad_args("$w needs storage, input or output after =, or nothing") } }
+            "--color" => { if (inside ?? "") != "never" { fail bgit.bad_args("$w needs --color=never or --no-color") } }
             "--git-path" => a.steps.push("--git-path=$value")
             "--ignore-submodules" => { if (inside ?? "all") != "all" { fail bgit.bad_args("$w needs all after =, or nothing") } }
             "-L" => { a.lines = value }
@@ -782,14 +797,16 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
     if a.messages.len() > 0 && !(a.file is .None) { fail bgit.bad_args("-m and -F exclude each other: give the message once") }
     let paths = " status add log show diff diff-stat changed-files blame ls-files lane-diff ".contains(" $cmd ")
     if a.paths.len() > 0 && !paths { fail bgit.bad_args("$cmd takes no paths behind -- (\"${a.paths[0]}\")") }
-    let styles = [f.clone() for f in ["--stat", "--numstat", "--name-only", "--name-status", "--check", "--no-patch", "--hunk-index", "--by-symbol"] if seen.contains(f)]
+    let styles = [f.clone() for f in ["--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--check", "--no-patch", "--patch", "--hunk-index", "--by-symbol"] if seen.contains(f)]
     if styles.len() > 1 { fail bgit.bad_args("${styles[0]} and ${styles[1]} exclude each other") }
     if cmd == "diff" && (a.names || seen.contains("--name-status")) { a.words[0] = "changed-files" }
     a.flags = move seen
     if cmd == "status" && a.has("--short") && a.has("--porcelain") { fail bgit.bad_args("--short and --porcelain exclude each other") }
     if a.has("--null") && a.json { fail bgit.bad_args("-z and --json exclude each other") }
     if cmd == "diff" && (a.has("--cursor") || a.has("--limit")) && !a.has("--hunk-index") && !a.has("--by-symbol") { fail bgit.bad_args("--cursor and --limit of diff go with --hunk-index or --by-symbol") }
-    if cmd == "diff" && (a.has("--stat") || a.has("--numstat")) { a.words[0] = "diff-stat" }
+    if cmd == "diff" && (a.has("--quiet") || a.has("--exit-code")) && (a.has("--hunk-index") || a.has("--by-symbol")) { fail bgit.bad_args("--quiet and --exit-code do not go with --hunk-index or --by-symbol") }
+    if cmd == "diff" && a.has("--null") && !(a.names || a.has("--name-status") || a.has("--numstat")) { fail bgit.bad_args("-z of diff goes with --name-only, --name-status or --numstat") }
+    if cmd == "diff" && (a.has("--stat") || a.has("--numstat") || a.has("--shortstat")) { a.words[0] = "diff-stat" }
     a
 }
 
@@ -912,4 +929,35 @@ test "help and version still validate flags" {
     assert refusal(["--help", "-h"]).contains("-h")
     assert refusal(["-V", "--version"]).contains("--version")
     assert parse(["torture-check", "-V"])?.words == ["version"]
+}
+
+test "native diff, ls-files and rev-parse polish flags" {
+    let q = parse(["diff", "--quiet", "--cached", "--no-renames", "--no-color", "--no-ext-diff"])?
+    assert q.cached && q.has("--quiet") && q.has("--no-renames") && q.has("--no-color") && q.has("--no-ext-diff")
+    let e = parse(["diff", "--exit-code", "--color=never", "--shortstat", "HEAD~1", "HEAD"])?
+    assert e.words == ["diff-stat", "HEAD~1", "HEAD"] && e.has("--exit-code") && e.has("--shortstat")
+    let z1 = parse(["diff", "--name-only", "-z"])?
+    assert z1.words == ["changed-files"] && z1.names && z1.has("--null")
+    let z2 = parse(["diff", "--name-status", "-z"])?
+    assert z2.words == ["changed-files"] && !z2.names && z2.has("--null")
+    let z3 = parse(["diff", "--numstat", "-z"])?
+    assert z3.words == ["diff-stat"] && z3.has("--numstat") && z3.has("--null")
+    assert parse(["diff", "-s", "--exit-code"])?.has("--no-patch")
+    assert parse(["diff", "-p"])?.has("--patch") && parse(["diff", "-u"])?.has("--patch")
+    assert parse(["ls-files", "-c", "-m", "--deduplicate"])?.has("--deduplicate")
+    assert refusal(["rev-parse", "--is-shallow-repository", "--show-object-format", "--show-object-format=input"]).contains("--show-object-format")
+    let rp2 = parse(["rev-parse", "--is-shallow-repository", "--show-object-format=output"])?
+    assert rp2.steps == ["--is-shallow-repository", "--show-object-format=output"]
+    for (line, flag) in [
+        ("diff --color", "--color"), ("diff --color=always", "--color"), ("diff --color=auto", "--color"),
+        ("diff --no-color --color=never", "--color"), ("diff -z", "-z"), ("diff --stat -z", "-z"),
+        ("diff --shortstat -z", "-z"), ("diff --name-only -z --json", "-z"), ("diff --quiet --hunk-index", "--quiet"),
+        ("diff --exit-code --by-symbol", "--exit-code"), ("diff --shortstat --stat", "--stat"),
+        ("diff -p --stat", "--stat"), ("diff -p -u", "-u"), ("diff -q", "-q"),
+        ("ls-files --deduplicate --deduplicate", "--deduplicate"),
+        ("rev-parse --show-object-format=bad", "--show-object-format"), ("rev-parse --show-object-format=", "--show-object-format"),
+    ] {
+        let said = refusal([x.clone() for x in line.split(" ")])
+        assert said.contains(flag) && said != "another code"
+    }
 }

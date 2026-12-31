@@ -71,6 +71,14 @@ fn ls_files(a: Args) -> Output needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks 
     if o.picks.len() == 0 && prefix != "" { o.picks.push(bgit.Pick { text: prefix[..prefix.len() - 1].clone(), folder: true }) }
     if o.modified || o.deleted { r.look_ahead()? }
     let found = r.listed(o)?
+    let files = found.files
+    if a.has("--deduplicate") && !stage {
+        let unique: Vec<bgit.Listed> = []
+        for f in move files {
+            if unique.len() == 0 || unique[unique.len() - 1].path != f.path { unique.push(f) }
+        }
+        files = move unique
+    }
     let notes: Vec<str> = []
     if o.others { if unopened(r.place.top, o.picks) is .Some(said) { notes.push(said) } }
     let missed = if a.has("--error-unmatch") { [given[i].clone() for i in 0..given.len() if !found.hits[i]] } else { [] }
@@ -81,13 +89,13 @@ fn ls_files(a: Args) -> Output needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks 
         w.open('{')
         w.key("files")
         w.open('[')
-        for f in found.files { w.str(seen_from(f.path, from)) }
+        for f in files { w.str(seen_from(f.path, from)) }
         w.close(']')
-        w.kn("count", found.files.len())
+        w.kn("count", files.len())
         if stage {
             w.key("entries")
             w.open('[')
-            for f in found.files {
+            for f in files {
                 w.open('{')
                 w.kv("path", seen_from(f.path, from))
                 if f.ent.mode != 0 { w.kv("mode", six(f.ent.mode)); w.kv("sha", f.ent.oid.hex()); w.kn("stage", f.stage) }
@@ -105,7 +113,7 @@ fn ls_files(a: Args) -> Output needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks 
     let nul = a.has("--null")
     let open = !nul && quotes_less(r)?
     let out = std.bytes.Bytes.new()
-    for f in found.files {
+    for f in files {
         if stage && f.ent.mode != 0 { out.push_str(six(f.ent.mode)); out.push_byte(' '); f.ent.oid.push_hex(mut out); out.push_str(" ${f.stage}\t") }
         let path = seen_from(f.path, from)
         if nul { out.push_str(path); out.push_byte(0); continue }

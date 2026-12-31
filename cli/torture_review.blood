@@ -134,10 +134,44 @@ grep -q '"trailers":\["Reviewed-by: R"\]' ../receipt
 grep -q '"hooks_run":false' ../receipt
 test "$tree" = "$(git rev-parse 'HEAD^{tree}')"
 git fsck --full --strict >/dev/null
-for opt in --stat --numstat --name-only --name-status --check; do
+for opt in --stat --numstat --shortstat --name-only --name-status --check --quiet --exit-code --no-patch -s -p -u --patch; do
     same diff "$opt" HEAD~1 HEAD
     same diff "$opt" HEAD~1..HEAD -- d
     same diff "$opt" side...HEAD
+done
+same diff --quiet HEAD HEAD
+same diff --exit-code HEAD HEAD
+same diff --shortstat HEAD HEAD
+same diff --stat --exit-code HEAD~1 HEAD
+same diff --numstat --exit-code HEAD~1 HEAD
+same diff --shortstat --exit-code HEAD~1 HEAD
+same diff --name-only --exit-code HEAD~1 HEAD
+same diff --name-status --exit-code HEAD~1 HEAD
+same diff --no-patch --exit-code HEAD~1 HEAD
+same diff -s --exit-code HEAD~1 HEAD
+same diff --quiet --exit-code HEAD~1 HEAD
+same diff --quiet --stat HEAD~1 HEAD
+same diff --quiet --check HEAD~1 HEAD
+same diff --no-renames --no-color --no-ext-diff --name-only HEAD~1 HEAD
+same diff --color=never --shortstat HEAD~1 HEAD
+same diff --name-only -z HEAD~1 HEAD
+same diff --name-status -z HEAD~1 HEAD
+same diff --numstat -z HEAD~1 HEAD
+same diff --check --exit-code HEAD~1 HEAD
+printf 'ws_err   \n' >> d/a
+same diff --check --exit-code
+same diff --quiet --check
+same diff --quiet
+same diff --exit-code
+same diff --shortstat
+same diff --shortstat --exit-code
+git checkout -q -- d/a
+same diff --quiet
+same diff --exit-code
+same diff --check --exit-code
+for bad in "--color=always" "--color=auto" "--color" "-z" "--stat -z" "--shortstat -z" "-p --stat" "-q"; do
+    c=0; "$BGIT" diff $bad >../o 2>../e || c=$?
+    test "$c" = 2 && test ! -s ../o || { echo "expected clean exit-2 fallback for diff $bad (got $c)" >&2; exit 1; }
 done
 printf 'a\000b' >bin
 : >empty
@@ -148,6 +182,12 @@ for n in 1 2 3 4 5 7 11 13 17; do rows "$n" old >"mixed$n"; done
 git add bin empty long mixed*
 same diff --cached --stat
 same diff --cached --numstat
+same diff --cached --shortstat
+same diff --cached --quiet
+same diff --cached --exit-code --shortstat
+same diff --cached --name-only -z
+same diff --cached --name-status -z
+same diff --cached --numstat -z
 git commit -qm binary
 same show --stat
 same show --no-patch --format='%H %an %ae %ad %B'
@@ -191,6 +231,10 @@ printf 'five\n' > 'dir/über/long_directory_name_for_truncation_testing_with_uni
 printf 'six\nseven\neight\n' > '日本語ディレクトリ/さらに深い日本語ディレクトリ/とても長いファイル名テスト用データ.txt'
 git add 'café.txt' '日本語.txt' 'sp ace é.txt' 'a"b.txt' 'dir/über' '日本語ディレクトリ'
 same diff --cached --stat
+same diff --cached --shortstat
+same diff --cached --name-only -z
+same diff --cached --name-status -z
+same diff --cached --numstat -z
 (export GIT_CONFIG_PARAMETERS="'core.quotepath'='false'"; same diff --cached --stat)
 git config core.quotePath false
 same diff --cached --stat

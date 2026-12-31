@@ -71,14 +71,14 @@ fn told(a: Args, p: Parse, dead: str, code: u8) -> Output {
             w.close('}')
         }
         w.b.push_byte('\n')
-        return Output { text: std.mem.take(mut w.b), code, missed: code == 1 }
+        return Output { text: std.mem.take(mut w.b), code, missed: code == 1 || code == 128 }
     }
     let out = std.bytes.Bytes.new()
     for x in p.answers { match x.value { .Text { s } => { out.push_str(s); out.push_byte('\n') }, .Truth { v } => out.push_str(if v { "true\n" } else { "false\n" }), .Nothing => {} } }
     let notes = p.warnings.clone()
     if failed && code != 1 { notes.push("fatal: $dead") }
-    // Only --verify --quiet ends with 1: the revision is not there, and the caller has asked whether it is.
-    Output { text: out, code, note: std.text.join(notes, "\n"), missed: code == 1 }
+    // Exit 1 (--verify --quiet) and 128 (no repo, no checkout, unknown ref) are expected probe misses, not tool errors.
+    Output { text: out, code, note: std.text.join(notes, "\n"), missed: code == 1 || code == 128 }
 }
 
 /// Whether GIT_CEILING_DIRECTORIES keeps git from the repository that stands at `found`, when it starts to look in `here`.
@@ -224,6 +224,16 @@ fn flagged(r: bgit.Repo, a: Args, mut p: Parse, w: str) -> str needs { std.sys.E
         "--symbolic" => { p.as_is = true; p.symbolic = false },
         // Once a single revision is asked for, git no longer prints flags back.
         "--end-of-options" => { if !p.verify { p.say(w, w) } },
+        "--is-shallow-repository" => {
+            if !(std.sys.Env.var("GIT_SHALLOW_FILE") is .None) { fail bgit.unsupported("GIT_SHALLOW_FILE is set, and bgit does not follow it") }
+            let shallow = match bgit.disk.see("${r.place.common}/shallow") {
+                .Gone => false,
+                .Lost => fail bgit.io("cannot stat shallow file"),
+                .Here(st) => { if st.kind is .Symlink { fail bgit.refused("shallow is a symbolic link") }; st.kind is .File },
+            }
+            p.answers.push(Answer { arg: w.clone(), value: .Truth(shallow) })
+        },
+        "--show-object-format" | "--show-object-format=storage" | "--show-object-format=input" | "--show-object-format=output" => p.say(w, "sha1"),
         _ => {
             if w.starts_with(ECHO) { if !p.verify { p.say(w[2..].clone(), w[2..].clone()) }; return "" }
             if w.starts_with("--short") {

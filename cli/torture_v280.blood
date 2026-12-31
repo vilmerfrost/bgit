@@ -18,13 +18,13 @@ printf 'x/\n*.log\n!keep.log\n/only\n' > .gitignore; mkdir -p d/e x 'sp ace'; fo
 ln -s a link; git add -f .; git commit -qm one; echo changed > a; rm gone; echo n1 > new; mkdir -p nd/deep x/un d/only; echo q > nd/deep/q; echo z > x/un/z; echo l > nd/n.log; echo k > nd/keep.log; echo only > only; echo o > d/only/f
 git init -q nested; echo i > nested/i; git -C nested add i; git -C nested commit -qm i; printf '!z.log\n' > d/.gitignore; echo > d/z.log; echo > d/y.log; echo new2 > ita; git add -N ita; touch d/one
 forms() {
-    for f in -c -o -m -d -s -u -cmdo -sm -oz -sz '-o --exclude-standard' '-ci --exclude-standard' '-oi --exclude-standard' '-coz --exclude-standard' '-o --full-name' '-s --full-name' '-md --exclude-standard' '-u -m' -i; do same ls-files $f; done
-    for p in a d d/e nope new nd x '*.log' '*' .; do for f in -o -m '-o --exclude-standard' '-oi --exclude-standard' '-cmd --error-unmatch' '-o --error-unmatch' -s; do same ls-files $f -- "$p"; done; done
+    for f in -c -o -m -d -s -u -cmdo -sm -oz -sz '-o --exclude-standard' '-ci --exclude-standard' '-oi --exclude-standard' '-coz --exclude-standard' '-o --full-name' '-s --full-name' '-md --exclude-standard' '-u -m' -i '-c -m --deduplicate' '-c -d --deduplicate' '-m -d --deduplicate' '-c -m -d -o --exclude-standard --deduplicate' '-c -m -z --deduplicate' '-c -m --full-name --deduplicate' '-s -m --deduplicate'; do same ls-files $f; done
+    for p in a d d/e nope new nd x '*.log' '*' .; do for f in -o -m '-o --exclude-standard' '-oi --exclude-standard' '-cmd --error-unmatch' '-cmd --deduplicate --error-unmatch' '-o --error-unmatch' -s; do same ls-files $f -- "$p"; done; done
 }
 forms; cd d; forms; same ls-files -o ..; same ls-files -m --full-name ..; cd ..
 for f in -sb -bs -sz -sbz -suno -su -suall -sunormal -sbuno -bz; do same status $f; done
 git reset -q --hard; git clean -fdq; git checkout -q -b side; echo side > a; git rm -q b; git commit -qam side; git checkout -q main; echo mainly > a; echo bb > b; git commit -qam two; git merge side > /dev/null 2>&1 || :
-for f in -u -s -m -c '-u -c' '-s -- a' '-u -- b' '-uz'; do same ls-files $f; done; }
+for f in -u -s -m -c '-u -c' '-c --deduplicate' '-m --deduplicate' '-c -m --deduplicate' '-u --deduplicate' '-u -m --deduplicate' '-s -- a' '-u -- b' '-uz'; do same ls-files $f; done; }
 "#
 
 const NAMED: str = r#"named() { git init -q -b main r; cd r; at 1700000000; c() { at $1; echo "$2" >> f; git add f; git commit -qm "$2"; }

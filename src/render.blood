@@ -211,6 +211,14 @@ pub fn stat_text(d: bgit.DiffStat, mut out: std.bytes.Bytes) {
     }
 }
 
+/// `git diff --numstat -z`: raw paths terminated with NUL.
+pub fn stat_nul(d: bgit.DiffStat, mut out: std.bytes.Bytes) {
+    for f in d.files {
+        if !(f.withheld is .None) { out.push_str("?\t?\t") } else if f.binary { out.push_str("-\t-\t") } else { out.push_str("${f.added}\t${f.deleted}\t") }
+        out.push_str(f.path); out.push_byte(0)
+    }
+}
+
 pub fn stat_json(d: bgit.DiffStat, mut w: bgit.json.Writer) {
     w.open('{')
     w.key("files")
@@ -231,7 +239,35 @@ pub fn stat_json(d: bgit.DiffStat, mut w: bgit.json.Writer) {
 
 pub fn names_text(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { line_path(mut out, c.path) } }
 
+/// `git diff --name-only -z`: raw paths terminated with NUL.
+pub fn names_nul(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { out.push_str(c.path); out.push_byte(0) } }
+
 pub fn changed_text(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { out.push_str(c.status); out.push_byte('\t'); line_path(mut out, c.path) } }
+
+/// `git diff --name-status -z`: status, NUL, raw path, NUL.
+pub fn changed_nul(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { out.push_str(c.status); out.push_byte(0); out.push_str(c.path); out.push_byte(0) } }
+
+test "diff NUL renderers leave paths unquoted" {
+    let list: Vec<bgit.Changed> = [bgit.Changed { path: "sp ace/café.txt", status: "M" }, bgit.Changed { path: "a\"b", status: "A" }]
+    let names = std.bytes.Bytes.new()
+    names_nul(list, mut names)
+    assert bgit.util.text(names) == "sp ace/café.txt\u{0}a\"b\u{0}"
+    let changed = std.bytes.Bytes.new()
+    changed_nul(list, mut changed)
+    assert bgit.util.text(changed) == "M\u{0}sp ace/café.txt\u{0}A\u{0}a\"b\u{0}"
+    let d = bgit.DiffStat {
+        files: [
+            bgit.FileStat { path: "sp ace.txt", status: "M", added: 2, deleted: 1, binary: false, withheld: .None },
+            bgit.FileStat { path: "bin.dat", status: "A", added: 0, deleted: 0, binary: true, withheld: .None },
+            bgit.FileStat { path: ".env", status: "M", added: 0, deleted: 0, binary: false, withheld: .Some("secret") },
+        ],
+        insertions: 2,
+        deletions: 1,
+    }
+    let stats = std.bytes.Bytes.new()
+    stat_nul(d, mut stats)
+    assert bgit.util.text(stats) == "2\t1\tsp ace.txt\u{0}-\t-\tbin.dat\u{0}?\t?\t.env\u{0}"
+}
 
 pub fn changed_json(list: Vec<bgit.Changed>, mut w: bgit.json.Writer) {
     w.open('{')

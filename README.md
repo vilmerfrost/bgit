@@ -41,7 +41,7 @@ Set `BGIT_LOCK_FENCE=1` in the environment to disable `--no-fence` for every CLI
 | `commit -m <message> \| -F <file> [--expected-head <sha>] [--expected-tree <sha>] [--amend] [--no-edit] [--allow-empty] [--author <who>] [--date <when>] [-q]` | `git commit --no-verify`, also to finish a merge; no other hook runs either |
 | `log [--oneline] [--format=<fmt>] [-<n>\|-n <count>\|--limit <count>] [-S <text>] [--grep <pattern>]... [-L <start>,<end>:<file>] [--symbols <name>] [<rev>\|<a> <b>\|<a>..<b>\|<a>...<b>]` | Git medium, short id and subject, or formatted commits; `--symbols` is bgit's own |
 | `show [--stat\|--numstat\|--name-status\|--name-only\|--no-patch] [--format=<fmt>] [<rev>]`, `show <rev>:<path> [-o <file>]` | `git show`; a merge is compared with its first parent; `-o` writes the file to a place of its own |
-| `diff [--cached] [<rev>\|<a> <b>\|<a>..<b>\|<a>...<b>] [[--] <path>...]` | `git diff --no-renames` |
+| `diff [--cached] [--quiet] [--exit-code] [--shortstat] [--no-renames] [--no-color\|--color=never] [--no-ext-diff] [-p\|-u\|--patch\|-s\|--no-patch] [-z] [<rev>\|<a> <b>\|<a>..<b>\|<a>...<b>] [[--] <path>...]` | `git diff --no-renames` |
 | `diff --hunk-index \| --by-symbol [--limit <n>] [--cursor <cursor>]` | one row for each hunk with the function around it, in pages; bgit's own |
 | `lane-diff [--limit <n>] <base> <head>` | what a branch did since it left another: commits, files, hunks, symbols; bgit's own |
 | `trial-merge [--allow-unrelated-histories] <ours> <theirs>` | `git merge-tree --write-tree -X no-renames` without a write: the tree, or each conflict with its lines |
@@ -61,7 +61,7 @@ Set `BGIT_LOCK_FENCE=1` in the environment to disable `--no-fence` for every CLI
 | `merge-base [--all \| --is-ancestor] <a> <b>` | `git merge-base` |
 | `blame [-L <start>,<end>] [<rev>] [--] <file>` | `git blame` |
 | `config [--worktree\|--local\|--global\|--system] [--bool\|--int] [--default <value>] [-z] [--get] <name>`, `--get-all <name>`, `--get-regexp <pattern>`, `--list` | `git config`, reading only |
-| `ls-files [-c] [-o] [-m] [-d] [-i] [-s] [-u] [--exclude-standard] [--full-name] [-z] [--error-unmatch] [--] [<path>...]` | `git ls-files` |
+| `ls-files [-c] [-o] [-m] [-d] [-i] [-s] [-u] [--exclude-standard] [--full-name] [-z] [--error-unmatch] [--deduplicate] [--] [<path>...]` | `git ls-files` |
 | `for-each-ref [--format=<format>] [--count=<n>] [--sort=[-]<key>]... [<pattern>...]` | `git for-each-ref` |
 | `remote [-v]`, `remote get-url [--push] <name>` | `git remote` |
 | `symbolic-ref [--short] [-q] <name>` | `git symbolic-ref`, reading only |
@@ -216,7 +216,7 @@ JSON: `{"git_dir","top","bare","branch","reinitialized","branch_ignored","elapse
 counts for what follows it. It works in checkouts, their subfolders, linked worktrees, submodules, bare repositories and Git folders.
 
 - Flags: `--show-toplevel`, `--git-dir`, `--absolute-git-dir`, `--git-common-dir`, `--is-inside-work-tree`, `--is-bare-repository`,
-  `--is-inside-git-dir`, `--show-prefix`, `--show-cdup`, `--show-superproject-working-tree`, `--abbrev-ref`, `--abbrev-ref=strict`, `--abbrev-ref=loose`, `--symbolic-full-name`,
+  `--is-inside-git-dir`, `--is-shallow-repository`, `--show-object-format[=storage|input|output]`, `--show-prefix`, `--show-cdup`, `--show-superproject-working-tree`, `--abbrev-ref`, `--abbrev-ref=strict`, `--abbrev-ref=loose`, `--symbolic-full-name`,
   `--symbolic`, `--short`, `--short=<n>`, `--verify`, `-q`, `--end-of-options`.
 - `--end-of-options` is printed too, except behind `--verify` or `--short`, as in Git. In one word, `--git-path=<path>` is no flag for Git:
   it prints the word back, and so does bgit. Write `--git-path <path>`.
@@ -256,7 +256,8 @@ write (`config a.b c`, `remote add`, `symbolic-ref HEAD <ref>`), a flag, a field
 - `remote -v` and `remote get-url` use the longest matching `insteadOf` and `pushInsteadOf` prefixes. An explicit push URL overrides `pushInsteadOf`.
   `config --get` still returns the stored value. Missing URLs and partial clone listings can require Git.
 - `ls-files` starts at the folder of `-C`: it lists what is below, and takes and prints paths relative to it; `--full-name` prints them from
-  the top. `-c`, `-o`, `-m`, `-d`, `-i`, `-s` and `-u` combine as in Git, and a file that two of them ask for stands there twice. `-i` needs
+  the top. `-c`, `-o`, `-m`, `-d`, `-i`, `-s` and `-u` combine as in Git, and a file that two of them ask for stands there twice (unless
+  `--deduplicate` is given without `-s` or `-u`). `-i` needs
   `--exclude-standard` and `-c` or `-o`, else the exit code is 128. With `--error-unmatch`, a path that names nothing gives exit code 1.
   There is no pathspec magic (`:/a`). `core.quotePath` counts.
 - `for-each-ref --format` knows `refname`, `objectname`, `objecttype`, `HEAD`, `upstream` (also `:track` and `:trackshort`), `subject`, the names
@@ -357,8 +358,8 @@ the name of the command, the name of the project folder, microseconds, the peak 
 of their tokens, and the exit code. It never holds arguments, paths, messages or output, and nothing is sent anywhere. A call without
 a command is `help` or `version`; a word that is no command is left out. The answer and the exit code never depend on the log.
 
-Some questions have "no" as a normal answer: `config --get` of a name that nobody set, `rev-parse --verify -q`, `ls-files --error-unmatch`,
-`symbolic-ref -q`, `merge-base`, `merge-base --is-ancestor`, and conflicts in `merge-tree` and `trial-merge`. Their exit code stays 1, and the log
+Some questions have "no" as a normal answer: `config --get` of a name that nobody set, `rev-parse` (exit 1 for `--verify -q` and exit 128 for absent refs, detached/unborn probes or missing checkouts), `ls-files --error-unmatch`,
+`symbolic-ref` (exit 1 for `-q` and exit 128 for detached HEAD or missing refs), `branch --show-current` outside a repository, `merge-base`, `merge-base --is-ancestor`, `diff --quiet` / `--exit-code`, and conflicts in `merge-tree` and `trial-merge`. Their exit codes stay unchanged (1 or 128), and the log
 calls the outcome `expected_miss` and not an error.
 
 ```json

@@ -90,6 +90,17 @@ fn possible_rename(entries: Vec<bgit.StatusEntry>) -> bool {
     entries.any { e => e.code == "D " } && entries.any { e => e.code.starts_with("A") && e.code != "AA" && e.code != "AU" }
 }
 
+fn diff_quiet(mut r: bgit.Repo, a: Args) -> Output needs { std.sys.Fs } fails { bgit.GitError } {
+    let changed = r.changed_files(range(a)?, a.paths)?.len() > 0
+    let code: u8 = if changed { 1 } else { 0 }
+    if a.json {
+        let w = bgit.json.writer()
+        w.open('{'); w.kb("changed", changed); w.close('}'); w.b.push_byte('\n')
+        return Output { text: std.mem.take(mut w.b), code, missed: code == 1 }
+    }
+    Output { text: std.bytes.Bytes.new(), code, missed: code == 1 }
+}
+
 fn answer(mut r: bgit.Repo, a: Args, style: StatusStyle) -> Output needs { std.sys.Fs } fails { bgit.GitError } {
     let out = std.bytes.Bytes.new()
     let w = bgit.json.writer()
@@ -164,28 +175,53 @@ fn answer(mut r: bgit.Repo, a: Args, style: StatusStyle) -> Output needs { std.s
             }
             else { show_commit(mut r, s, a, style.open, mut out)? }
         }
-    } else if cmd == "diff" && a.has("--check") {
+    } else if cmd == "diff" && a.has("--quiet") { return diff_quiet(mut r, a)? }
+    else if cmd == "diff" && a.has("--check") {
         let issues = r.diff_check(range(a)?, a.paths)?
         if issues.len() != 0 { code = 2 }
+        if a.has("--exit-code") && (issues.len() != 0 || r.changed_files(range(a)?, a.paths)?.len() > 0) { code = code | 1 }
         if a.json {
             w.open('{'); w.kb("clean", code == 0); w.kv("diagnostics", bgit.util.text(issues)); w.close('}')
-        } else { out = move issues }
+            w.b.push_byte('\n')
+            return Output { text: std.mem.take(mut w.b), code, missed: code == 1 }
+        }
+        return Output { text: move issues, code, missed: code == 1 }
     } else if cmd == "diff" && (a.has("--hunk-index") || a.has("--by-symbol")) { return hunk_page(mut r, a)? }
-    else if cmd == "lane-diff" { return lane_diff(mut r, a)? }
+    else if cmd == "diff" && a.has("--no-patch") {
+        if a.has("--exit-code") && r.changed_files(range(a)?, a.paths)?.len() > 0 { code = 1 }
+        if a.json {
+            bgit.render.diff_json(bgit.Diff { patch: std.bytes.Bytes.new(), withheld: [] }, mut w)
+            w.b.push_byte('\n')
+            return Output { text: std.mem.take(mut w.b), code, missed: code == 1 }
+        }
+        return Output { text: out, code, missed: code == 1 }
+    } else if cmd == "lane-diff" { return lane_diff(mut r, a)? }
     else if cmd == "trial-merge" { return trial_merge(mut r, a)? }
     else if cmd == "diff" {
         let d = r.patch_for(range(a)?, a.paths, style.cli && !a.json && !a.has("--full-index"))?
-        if a.json { bgit.render.diff_json(d, mut w) } else { bgit.render.diff_text(d, mut out) }
+        if a.has("--exit-code") && (d.patch.len() > 0 || d.withheld.len() > 0) { code = 1 }
+        if a.json { bgit.render.diff_json(d, mut w); w.b.push_byte('\n'); return Output { text: std.mem.take(mut w.b), code, missed: code == 1 } }
+        bgit.render.diff_text(d, mut out)
+        return Output { text: out, code, missed: code == 1 }
     } else if cmd == "diff-stat" {
+        if a.has("--quiet") { return diff_quiet(mut r, a)? }
         let d = r.diff_stat(range(a)?, a.paths)?
-        if a.json { bgit.render.stat_json(d, mut w) }
-        else if a.has("--stat") { if style.open { bgit.render.graph_open(d, true, mut out) } else { bgit.render.graph(d, mut out) } }
+        if a.has("--exit-code") && d.files.len() > 0 { code = 1 }
+        if a.json { bgit.render.stat_json(d, mut w); w.b.push_byte('\n'); return Output { text: std.mem.take(mut w.b), code, missed: code == 1 } }
+        if a.has("--stat") { if style.open { bgit.render.graph_open(d, true, mut out) } else { bgit.render.graph(d, mut out) } }
+        else if a.has("--shortstat") { bgit.render.shortstat(d, mut out) }
+        else if a.has("--null") { bgit.render.stat_nul(d, mut out) }
         else { bgit.render.stat_text(d, mut out) }
+        return Output { text: out, code, missed: code == 1 }
     } else if cmd == "changed-files" {
+        if a.has("--quiet") { return diff_quiet(mut r, a)? }
         let list = r.changed_files(range(a)?, a.paths)?
-        if a.json { bgit.render.changed_json(list, mut w) }
-        else if a.names { bgit.render.names_text(list, mut out) }
+        if a.has("--exit-code") && list.len() > 0 { code = 1 }
+        if a.json { bgit.render.changed_json(list, mut w); w.b.push_byte('\n'); return Output { text: std.mem.take(mut w.b), code, missed: code == 1 } }
+        if a.names { if a.has("--null") { bgit.render.names_nul(list, mut out) } else { bgit.render.names_text(list, mut out) } }
+        else if a.has("--null") { bgit.render.changed_nul(list, mut out) }
         else { bgit.render.changed_text(list, mut out) }
+        return Output { text: out, code, missed: code == 1 }
     } else if cmd == "refs" {
         words(a, 0, 1)?
         let list = r.refs(if a.words.len() > 1 { a.words[1] } else { "refs" })?
@@ -248,7 +284,7 @@ fn checked(input: Args, settings: str) -> Output needs { std.sys.Env, std.sys.Fs
     let r = opened(a, settings) catch {
         bgit.GitError { code, message } => {
             if a.words[0] == "branch" && code == .NotFound && !a.json {
-                return Output { text: std.bytes.Bytes.new(), code: 128, note: "fatal: $NO_REPO" }
+                return Output { text: std.bytes.Bytes.new(), code: 128, note: "fatal: $NO_REPO", missed: true }
             }
             fail bgit.GitError { code, message }
         }
@@ -265,7 +301,7 @@ fn checked(input: Args, settings: str) -> Output needs { std.sys.Env, std.sys.Fs
     // The whole checkout is about to be compared.
     if a.paths.len() == 0 && (a.words[0] == "status" || (!a.cached && a.words.len() < 3 && !a.words[a.words.len() - 1].contains("..") && " diff diff-stat changed-files ".contains(" ${a.words[0]} "))) { r.look_ahead()? }
     let style = if a.words[0] == "status" { status_style(r, a)? }
-        else if !a.json && a.has("--stat") && (a.words[0] == "diff-stat" || a.words[0] == "show") { StatusStyle { open: open_stat(r, a.words[0])? } }
+        else if !a.json && !a.has("--quiet") && a.has("--stat") && (a.words[0] == "diff-stat" || a.words[0] == "show") { StatusStyle { open: open_stat(r, a.words[0])? } }
         else { StatusStyle {} }
     style.cli = true
     answer(mut r, a, style)?

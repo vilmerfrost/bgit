@@ -686,7 +686,7 @@ test "MemFs: alternates and links" {
         assert s.dirs == ["/r/.git/objects", "/r/.git/more"]
         std.sys.Fs.symlink("/out/objects", "/r/.git/away")?
         for line in ["/out/objects", "../../../out/objects", "/r/.git/away", "../away", "/none", "/r", "/"] {
-            std.sys.write_text("/r/.git/objects/info/alternates", "$line\n")?
+            std.sys.Fs.write_atomic("/r/.git/objects/info/alternates", "$line\n")?
             assert try { let _ = s.scan()?; false } catch { bgit.GitError { code, .. } => code == .Refused }
         }
         std.sys.Fs.remove("/r/.git/objects/info/alternates")?

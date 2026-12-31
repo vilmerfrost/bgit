@@ -43,10 +43,10 @@ fn symbolic_ref(a: Args) -> Output needs { std.sys.Env, std.sys.Fs } fails { bgi
         .Plain => { if a.quiet { return Output { text: std.bytes.Bytes.new(), code: 1, missed: true } }; "ref $name is not a symbolic ref" }
         .Bad => "No such ref: $name"
     }
-    if !a.json { return Output { text: std.bytes.Bytes.new(), code: 128, note: "fatal: $dead" } }
+    if !a.json { return Output { text: std.bytes.Bytes.new(), code: 128, note: "fatal: $dead", missed: true } }
     let w = bgit.json.writer()
     bgit.render.error_json(bgit.not_found(dead), mut w)
-    Output { text: ended(mut w), code: 128 }
+    Output { text: ended(mut w), code: 128, missed: true }
 }
 
 // ---- remote -----------------------------------------------------------------------------------------------------------------------
