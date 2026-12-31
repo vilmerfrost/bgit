@@ -111,10 +111,7 @@ fn digits_from(entries: Vec<bgit.config.Entry>) -> Option<u64> fails { bgit.GitE
 
 /// core.abbrev: none for as many digits as the size of the repository asks for; more than 40 for whole ids.
 fn digits(r: bgit.Repo) -> Option<u64> needs { std.sys.Env, std.sys.Fs } fails { bgit.GitError } {
-    let conf = if (r.conf.entries.any { e => e.key == "include.path" || e.key.starts_with("includeif.") }) {
-        bgit.config.Conf { entries: [e.clone() for e in r.conf.entries if e.key != "include.path" && !e.key.starts_with("includeif.")], ..bgit.config.plain() }
-    } else { r.conf }
-    digits_from(bgit.ident.settings(user()?, r.place, conf)?)?
+    digits_from(bgit.ident.settings(user()?, r.place, r.conf)?)?
 }
 
 /// Print one revision the way the flags before it say.

@@ -782,11 +782,32 @@ test "core.abbrev validates eagerly with exit 128 and governs patch index lines 
             let (s, se) = run(["-C", repo.clone(), "show", "HEAD"])
             assert s.code == 0 && se == "" && bgit.util.text(s.text).contains(want_idx)
         }
-        // for-each-ref --format --json rejects missing value with exit 2 and JSON error; --format=--json stays literal.
+        // Repo-local include.path and includeIf must never silently bypass core.abbrev (fail closed with exit 4).
+        let inc_cmds: Vec<Vec<str>> = [
+            ["-C", repo.clone(), "rev-parse", "--short", "HEAD"],
+            ["-C", repo.clone(), "for-each-ref", "--format=%(objectname:short)", "refs/heads/main"],
+            ["-C", repo.clone(), "show", "-s", "HEAD"],
+            ["-C", repo.clone(), "diff", "HEAD~1", "HEAD"],
+        ]
+        for ab in ["3", "12"] {
+            std.sys.write_text("$repo/.git/extra", "[core]\n\tabbrev = $ab\n")?
+            for inc in ["[include]\n\tpath = extra\n", "[includeIf \"gitdir:.\"]\n\tpath = extra\n"] {
+                std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n$inc")?
+                for args in inc_cmds {
+                    let (iout, ierr) = run(args.clone())
+                    assert iout.code == 4 && iout.text.len() == 0 && ierr.contains("includes")
+                }
+            }
+        }
+        // for-each-ref --format --json/--count/--sort rejects missing value with exit 2; --format=--json and --format --countdown/--sorted stay literal.
         std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n")?
         let (bad_fer, bad_fer_err) = run(["-C", repo.clone(), "for-each-ref", "--format", "--json"])
         assert bad_fer.code == 2 && bad_fer_err == "" && bgit.util.text(bad_fer.text).contains("\"code\":\"bad_args\"")
         let (lit_fer, lit_fer_err) = run(["-C", repo.clone(), "for-each-ref", "--format=--json", "refs/heads/main"])
         assert lit_fer.code == 0 && lit_fer_err == "" && bgit.util.text(lit_fer.text) == "--json\n"
+        for lit in ["--countdown", "--sorted"] {
+            let (lout, lerr) = run(["-C", repo.clone(), "for-each-ref", "--format", lit.clone(), "refs/heads/main"])
+            assert lout.code == 0 && lerr == "" && bgit.util.text(lout.text) == "$lit\n"
+        }
     }
 }

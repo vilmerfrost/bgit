@@ -676,6 +676,8 @@ pub fn parse(list: Vec<str>) -> Args fails { bgit.GitError } {
     parse_flags(list, false)?
 }
 
+fn is_opt(value: str, flag: str) -> bool { value == flag || value.starts_with("$flag=") }
+
 fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError } {
     let list = given.clone()
     let a = Args { dir: ".", json: false, fence: true, cached: false, all: false, unrelated: false, untracked: .Folders, limit: 50, only: 0, seed: 1, rounds: 4, words: [], paths: [],
@@ -736,7 +738,7 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
             "-L" => { a.lines = value }
             "--default" => { a.default = .Some(value) }
             "--format" => {
-                if inside is .None && (value == "--json" || value == "--help" || value == "--version" || (cmd == "for-each-ref" && (value == "--format" || value.starts_with("--count") || value.starts_with("--sort")))) {
+                if inside is .None && (is_opt(value, "--json") || is_opt(value, "--help") || is_opt(value, "--version") || (cmd == "for-each-ref" && (is_opt(value, "--format") || is_opt(value, "--count") || is_opt(value, "--sort")))) {
                     fail bgit.bad_args("$w needs a value (use --format=$value for a literal format)")
                 }
                 a.format = .Some(value)
@@ -961,12 +963,18 @@ test "native diff, ls-files and rev-parse polish flags" {
         ("diff -p --stat", "--stat"), ("diff -p -u", "-u"), ("diff -q", "-q"),
         ("ls-files --deduplicate --deduplicate", "--deduplicate"),
         ("rev-parse --show-object-format=bad", "--show-object-format"), ("rev-parse --show-object-format=", "--show-object-format"),
-        ("for-each-ref --format --json", "--format"), ("for-each-ref --format --count=1", "--format"),
-        ("for-each-ref --format --sort=refname", "--format"), ("log --format --json", "--format"), ("show --format --json", "--format"),
+        ("for-each-ref --format --json", "--format"), ("for-each-ref --format --count", "--format"),
+        ("for-each-ref --format --count=1", "--format"), ("for-each-ref --format --sort", "--format"),
+        ("for-each-ref --format --sort=refname", "--format"), ("for-each-ref --format --format", "--format"),
+        ("for-each-ref --format --format=%(refname)", "--format"),
+        ("log --format --json", "--format"), ("show --format --json", "--format"),
     ] {
         let said = refusal([x.clone() for x in line.split(" ")])
         assert said.contains(flag) && said != "another code"
     }
     assert parse(["for-each-ref", "--format=--json"])?.format == Option.Some("--json")
     assert parse(["for-each-ref", "--format", "%(refname)"])?.format == Option.Some("%(refname)")
+    assert parse(["for-each-ref", "--format", "--countdown"])?.format == Option.Some("--countdown")
+    assert parse(["for-each-ref", "--format", "--sorted"])?.format == Option.Some("--sorted")
+    assert parse(["for-each-ref", "--format", "--formatted"])?.format == Option.Some("--formatted")
 }

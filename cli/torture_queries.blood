@@ -282,11 +282,15 @@ GIT_CONFIG_GLOBAL=$HOME/glob; export GIT_CONFIG_GLOBAL; try remote get-url --pus
         let (code, out, wrong) = bgit.cli.lab.tool(l, "det", words.split(" "))?
         need(code == want_code && wrong == "" && out.starts_with("{\"error\":{\"code\":\"not_found\",\"message\":\"") && out.contains(needle) && out.ends_with("\n"), "detached `$words` gave code=$code out=$out err=$wrong")?
     }
-    // for-each-ref --format --json rejects missing value with exit 2 and JSON error; --format=--json stays literal.
+    // for-each-ref --format --json rejects missing value with exit 2 and JSON error; --format=--json and --format --countdown/--sorted stay literal.
     let (fc, fo, fe) = bgit.cli.lab.tool(l, "n", ["for-each-ref", "--format", "--json"])?
     need(fc == 2 && fe == "" && fo.starts_with("{\"error\":{\"code\":\"bad_args\",") && fo.contains("--format"), "for-each-ref --format --json gave code=$fc out=$fo err=$fe")?
     let (lc, lo, le) = bgit.cli.lab.tool(l, "n", ["for-each-ref", "--format=--json", "refs/heads/main"])?
     need(lc == 0 && le == "" && lo == "--json\n", "for-each-ref --format=--json gave code=$lc out=$lo err=$le")?
+    for lit in ["--countdown", "--sorted"] {
+        let (c, o, e) = bgit.cli.lab.tool(l, "n", ["for-each-ref", "--format", lit.clone(), "refs/heads/main"])?
+        need(c == 0 && e == "" && o == "$lit\n", "for-each-ref --format $lit gave code=$c out=$o err=$e")?
+    }
     // Invalid core.abbrev fails eagerly with exit 128 on for-each-ref and rev-parse even without abbreviating.
     let bad_abbrev = bgit.cli.lab.sh(l, r#"cd n
 for v in 3 08 -1 nonsense 2147483648; do
