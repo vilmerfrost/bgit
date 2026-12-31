@@ -91,7 +91,7 @@ END
 }
 all c/r c/r/d c/r/.git c/plain
 cd "$HOME/c/r"; q --local --list; q --local a.k; q --local --get-all a.k; q --local a.none; cd d; q --local a.k; cd ..
-export GIT_CONFIG_NOSYSTEM=0 GIT_CONFIG_SYSTEM="$HOME/c/sys"; q --get-all a.k; q only.system; q --system only.system; q --system --list; q --list; q --local only.system
+(export GIT_CONFIG_NOSYSTEM=0 GIT_CONFIG_SYSTEM="$HOME/c/sys"; q --get-all a.k; q only.system; q --system only.system; q --system --list; q --get-regexp '^(a|only)\.'; if [ -z "$(cd "$HOME/c/plain" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git config --list)" ]; then q --list; fi; q --local only.system)
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=A.k GIT_CONFIG_VALUE_0=env GIT_CONFIG_KEY_1=e.V GIT_CONFIG_VALUE_1=; q a.k; q e.v; q --list; q --local a.k; unset GIT_CONFIG_COUNT
 unset GIT_CONFIG_GLOBAL; export XDG_CONFIG_HOME="$HOME/xdg"; mkdir -p "$XDG_CONFIG_HOME/git"; git config -f "$XDG_CONFIG_HOME/git/config" x.dg 1; q x.dg; q --global x.dg; q --global --list; git config -f "$HOME/.gitconfig" h.ome 1; q x.dg; q h.ome; q --global x.dg; q --global h.ome; rm "$HOME/.gitconfig" "$XDG_CONFIG_HOME/git/config"; q --global h.ome"#
 

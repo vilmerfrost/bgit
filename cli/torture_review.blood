@@ -180,11 +180,26 @@ for bad in "--color=always" "--color=auto" "--color" "-z" "--stat -z" "--shortst
 done
 same diff -s HEAD~1 HEAD --
 same diff --no-patch HEAD~1 HEAD --
+same diff -s HEAD.. --
+same diff -s ..HEAD --
+same diff -s HEAD~1.. --
+same diff -s ..HEAD~1 --
+same diff -s --exit-code HEAD~1.. --
+same diff -s --exit-code ..HEAD~1 --
+same diff -s HEAD... --
+same diff -s ...HEAD --
 for bad in "-s missing --" "--no-patch missing --" "-s missing..HEAD" "-s HEAD..missing" "-s missing...HEAD" "-s HEAD...missing" "-s --cached missing --" "-s missing"; do
     g=0; git diff $bad >../go 2>../ge || g=$?
     c=0; "$BGIT" diff $bad >../o 2>../e || c=$?
     test "$g" = 128 && test "$c" = 2 && test ! -s ../o && test -s ../e || { echo "expected git=128 and clean exit-2 fallback for diff $bad (got git=$g bgit=$c)" >&2; exit 1; }
 done
+for bad in "-s .. --" "--no-patch .. --" "-s --exit-code .. --"; do
+    g=0; git diff $bad >../go 2>../ge || g=$?
+    c=0; "$BGIT" diff $bad >../o 2>../e || c=$?
+    test "$g" != 0 && test "$c" = 2 && test ! -s ../o && test -s ../e || { echo "expected git!=0 and clean exit-2 fallback for diff $bad (got git=$g bgit=$c)" >&2; exit 1; }
+done
+c=0; "$BGIT" diff -s ... -- >../o 2>../e || c=$?
+test "$c" = 2 && test ! -s ../o && test -s ../e || { echo "expected clean exit-2 fallback for diff -s ... -- (got $c)" >&2; exit 1; }
 printf 'a\000b' >bin
 : >empty
 i=0
