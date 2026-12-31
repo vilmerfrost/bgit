@@ -335,6 +335,51 @@ done
 git config --unset core.abbrev
 git reset -q HEAD -- d/a
 git checkout -q -- d/a
+# File type changes (regular <-> symlink) + zero-OID collision disambiguation under core.abbrev.
+printf 'Document 22677\n' | git hash-object -w --stdin >/dev/null
+printf 'side-body\n' > tc_side
+git add tc_side
+git commit -qm 'add tc_side'
+git config core.abbrev 4
+same diff HEAD^ HEAD -- tc_side
+same diff HEAD HEAD^ -- tc_side
+same log -L 1,1:tc_side
+rm tc_side
+ln -s d/a tc_side
+for ab in 12 no 4; do
+    git config core.abbrev "$ab"
+    same diff -- tc_side
+done
+git add tc_side
+for ab in 12 no 4; do
+    git config core.abbrev "$ab"
+    same diff --cached -- tc_side
+done
+git commit -qm 'symlink tc_side'
+for ab in 12 no 4; do
+    git config core.abbrev "$ab"
+    same diff HEAD^ HEAD -- tc_side
+    same diff HEAD HEAD^ -- tc_side
+    same show HEAD -- tc_side
+done
+git config --unset core.abbrev
+# Last-flag-wins precedence between --oneline and --format=... on log and show.
+same log --oneline --format=%P -1
+same log --format=%P --oneline -1
+same log --oneline --format=%h -1
+same log --format=%h --oneline -1
+same log --oneline --format=%P -1 HEAD~2
+same show -s --oneline --format=%P HEAD~2
+same show -s --format=%P --oneline HEAD~2
+same show -s --oneline --format=%h HEAD
+same show -s --format=%h --oneline HEAD
+same show --oneline --format=%P HEAD
+same show --format=%P --oneline HEAD
+same show --oneline --stat HEAD
+same show --oneline v1.0
+same show --oneline -s v1.0
+same show --oneline --format=%P -s v1.0
+same show --format=%P --oneline -s v1.0
 "$BGIT" commit --help | grep -q -- --expected-tree
 "$BGIT" remote nonsense 2>../err && exit 1
 grep -q 'Try: bgit remote --help' ../err

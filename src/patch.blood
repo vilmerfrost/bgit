@@ -121,13 +121,14 @@ fn name_line(mut out: std.bytes.Bytes, sign: str, lead: str, path: str, there: b
     out.push_byte('\n')
 }
 
-/// Append the patch of one file. `binary`: what the attributes say; none lets the content decide.
-pub fn file(mut out: std.bytes.Bytes, path: str, old: Side, new: Side, binary: Option<bool>, algorithm: bgit.xdiff.Algorithm) {
+/// Append the patch of one file. `zero_short`: abbreviated zero OID for split type-change patches (empty for full-index). `binary`: what the attributes say; none lets the content decide.
+pub fn file(mut out: std.bytes.Bytes, path: str, old: Side, new: Side, zero_short: str, binary: Option<bool>, algorithm: bgit.xdiff.Algorithm) {
     if old.mode != 0 && new.mode != 0 && old.mode & 61440 != new.mode & 61440 {
         // Another type of file: Git shows the old one deleted and the new one added.
-        let none = Side { short: if old.short == "" { "" } else { "0000000" }, mode: 0, oid: bgit.util.zero(), data: std.bytes.Bytes.new() }
-        file(mut out, path, old, none, binary, algorithm)
-        file(mut out, path, none, new, binary, algorithm)
+        let z: str = if old.short == "" && new.short == "" { "" } else if zero_short != "" { zero_short.clone() } else { "0".repeat(std.num.max(old.short.len(), new.short.len())) }
+        let none = Side { short: z, mode: 0, oid: bgit.util.zero(), data: std.bytes.Bytes.new() }
+        file(mut out, path, old, none, zero_short, binary, algorithm)
+        file(mut out, path, none, new, zero_short, binary, algorithm)
         return
     }
     header(mut out, path, path, old, new)
@@ -227,14 +228,14 @@ priv fn side(text: str, mode: u32) -> Side {
 
 test "a patch" {
     let out = std.bytes.Bytes.new()
-    file(mut out, "a b", side("fn x\n1\n2\n3\n4\n5\n6\n", bgit.tree.FILE), side("fn x\n1\n2\n3\n4\n5\nsix", bgit.tree.FILE), .None, .Myers)
+    file(mut out, "a b", side("fn x\n1\n2\n3\n4\n5\n6\n", bgit.tree.FILE), side("fn x\n1\n2\n3\n4\n5\nsix", bgit.tree.FILE), "", .None, .Myers)
     let text = bgit.util.text(out)
     assert text.starts_with("diff --git a/a b b/a b\nindex ") && text.ends_with(" 100644\n--- a/a b\t\n+++ b/a b\t\n@@ -4,4 +4,4 @@ fn x\n 3\n 4\n 5\n-6\n+six\n\\ No newline at end of file\n")
     out.clear()
-    file(mut out, "n", side("", 0), side("x\n", bgit.tree.EXEC), .None, .Myers)
+    file(mut out, "n", side("", 0), side("x\n", bgit.tree.EXEC), "", .None, .Myers)
     assert bgit.util.text(out).ends_with("--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+x\n") && bgit.util.text(out).contains("new file mode 100755\n")
     out.clear()
-    file(mut out, "n", side("a\u{0}", bgit.tree.FILE), side("x\n", bgit.tree.LINK), .None, .Myers)
+    file(mut out, "n", side("a\u{0}", bgit.tree.FILE), side("x\n", bgit.tree.LINK), "", .None, .Myers)
     assert bgit.util.text(out).contains("deleted file mode 100644\n") && bgit.util.text(out).contains("Binary files a/n and /dev/null differ\n") && bgit.util.text(out).contains("new file mode 120000\n")
 }
 
@@ -242,7 +243,25 @@ test "a title ends before a byte that is not UTF-8" {
     let lead = "x".repeat(78)
     for (letter, end) in [("é", "é"), ("→", "")] {
         let out = std.bytes.Bytes.new()
-        file(mut out, "n", side("$lead$letter more\n1\n2\n3\n4\n", bgit.tree.FILE), side("$lead$letter more\n1\n2\n3\n5\n", bgit.tree.FILE), .None, .Myers)
+        file(mut out, "n", side("$lead$letter more\n1\n2\n3\n4\n", bgit.tree.FILE), side("$lead$letter more\n1\n2\n3\n5\n", bgit.tree.FILE), "", .None, .Myers)
         assert bgit.util.text(out).contains(" @@ $lead$end\n")
     }
+}
+
+test "type-change patches respect caller zero_short abbreviation" {
+    let old = side("regular\n", bgit.tree.FILE)
+    let new = side("target", bgit.tree.LINK)
+    let z40 = "0".repeat(40)
+    for (z, n) in [("000000000000", 12u64), ("000000", 6), (z40.clone(), 40)] {
+        let o = Side { short: old.oid.hex()[..n].clone(), mode: old.mode, oid: old.oid, data: old.data.clone() }
+        let nw = Side { short: new.oid.hex()[..n].clone(), mode: new.mode, oid: new.oid, data: new.data.clone() }
+        let out = std.bytes.Bytes.new()
+        file(mut out, "side", o, nw, z, .None, .Myers)
+        let text = bgit.util.text(out)
+        assert text.contains("index ${old.oid.hex()[..n]}..$z\n") && text.contains("index $z..${new.oid.hex()[..n]}\n")
+    }
+    let full = std.bytes.Bytes.new()
+    file(mut full, "side", old, new, "", .None, .Myers)
+    let full_text = bgit.util.text(full)
+    assert full_text.contains("index ${old.oid.hex()}..$z40\n") && full_text.contains("index $z40..${new.oid.hex()}\n")
 }

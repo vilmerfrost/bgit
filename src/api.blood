@@ -514,15 +514,20 @@ fn patch(mut r: Repo, mut t: bgit.work.Tree, list: Vec<bgit.delta.Change>, short
     let out = Diff { patch: std.bytes.Bytes.new(), withheld: [] }
     let how = algorithm(r)
     let least: Option<u64> = if short { .Some(std.num.clamp(abbrev ?? digits_for(r.store.packed_count()?), 4, 40)) } else { .None }
+    let zero_short: str = ""
     for c in list {
         match sides(mut r, mut t, c)? {
             .Err(why) => out.withheld.push(Withheld { path: c.path.clone(), why: why.clone() })
             .Ok(both) => {
                 if least is .Some(n) {
-                    both.0.short = if both.0.mode == 0 { "0".repeat(n) } else { abbreviate(mut r, both.0.oid, .Some(n))? }
-                    both.1.short = if both.1.mode == 0 { "0".repeat(n) } else { abbreviate(mut r, both.1.oid, .Some(n))? }
+                    let type_change = both.0.mode != 0 && both.1.mode != 0 && (both.0.mode & 61440 != both.1.mode & 61440)
+                    if (both.0.mode == 0 || both.1.mode == 0 || type_change) && zero_short == "" {
+                        zero_short = abbreviate_zero(mut r, n)?
+                    }
+                    both.0.short = if both.0.mode == 0 { zero_short.clone() } else { abbreviate(mut r, both.0.oid, .Some(n))? }
+                    both.1.short = if both.1.mode == 0 { zero_short.clone() } else { abbreviate(mut r, both.1.oid, .Some(n))? }
                 }
-                bgit.patch.file(mut out.patch, c.path, both.0, both.1, t.attrs.of(t.conf, c.path)?.binary, how)
+                bgit.patch.file(mut out.patch, c.path, both.0, both.1, zero_short, t.attrs.of(t.conf, c.path)?.binary, how)
             }
         }
     }

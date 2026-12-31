@@ -787,6 +787,10 @@ test "core.abbrev validates eagerly with exit 128 and governs patch index lines 
             ["-C", repo.clone(), "rev-parse", "--short", "HEAD"],
             ["-C", repo.clone(), "for-each-ref", "--format=%(objectname:short)", "refs/heads/main"],
             ["-C", repo.clone(), "show", "-s", "HEAD"],
+            ["-C", repo.clone(), "show", "HEAD:notes"],
+            ["-C", repo.clone(), "log", "-n", "1"],
+            ["-C", repo.clone(), "refs"],
+            ["-C", repo.clone(), "merge-base", "HEAD", "HEAD"],
             ["-C", repo.clone(), "diff", "HEAD~1", "HEAD"],
         ]
         for ab in ["3", "12"] {
@@ -797,6 +801,8 @@ test "core.abbrev validates eagerly with exit 128 and governs patch index lines 
                     let (iout, ierr) = run(args.clone())
                     assert iout.code == 4 && iout.text.len() == 0 && ierr.contains("includes")
                 }
+                let (jout, jerr) = run(["-C", repo.clone(), "log", "-n", "1", "--json"])
+                assert jout.code == 4 && jerr == "" && bgit.util.text(jout.text).contains("\"code\":\"unsupported\"")
             }
         }
         // for-each-ref --format --json/--count/--sort rejects missing value with exit 2; --format=--json and --format --countdown/--sorted stay literal.
@@ -809,5 +815,65 @@ test "core.abbrev validates eagerly with exit 128 and governs patch index lines 
             let (lout, lerr) = run(["-C", repo.clone(), "for-each-ref", "--format", lit.clone(), "refs/heads/main"])
             assert lout.code == 0 && lerr == "" && bgit.util.text(lout.text) == "$lit\n"
         }
+    }
+}
+
+test "zero-oid disambiguation, type-change abbreviations, and oneline/format last-flag-wins" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, HostSystem } {
+        let tmp = std.r#test.TempDir.with_prefix("bgit-v0701")?
+        defer std.r#test.TempDir.close(move tmp)?
+        let repo = tmp.join("r")?
+        for d in ["$repo/.git/objects/pack", "$repo/.git/refs/heads"] { std.sys.Fs.make_dir_all(d)? }
+        std.sys.write_text("$repo/.git/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n\tabbrev = 4\n")?
+        let zero_hit = write_loose(repo, "blob", "Document 22677\n")?
+        assert zero_hit.starts_with("00000b07")
+        let b_side = write_loose(repo, "blob", "side-text\n")?
+        let b_link = write_loose(repo, "blob", "file")?
+        let t1_raw = std.bytes.Bytes.new()
+        let t1 = write_loose(repo, "tree", t1_raw)?
+        let c1 = write_loose(repo, "commit", "tree $t1\nauthor A <a@x> 1700000000 +0000\ncommitter C <c@x> 1700000000 +0000\n\nempty\n")?
+        let t2_raw = std.bytes.Bytes.new()
+        t2_raw.push_str("100644 side")
+        t2_raw.push_byte(0)
+        if bgit.util.oid_hex(b_side, 0) is .Some(o) { o.push_raw(mut t2_raw) }
+        let t2 = write_loose(repo, "tree", t2_raw)?
+        let c2 = write_loose(repo, "commit", "tree $t2\nparent $c1\nauthor A <a@x> 1700000001 +0000\ncommitter C <c@x> 1700000001 +0000\n\nadd side\n")?
+        let t3_raw = std.bytes.Bytes.new()
+        t3_raw.push_str("120000 side")
+        t3_raw.push_byte(0)
+        if bgit.util.oid_hex(b_link, 0) is .Some(o) { o.push_raw(mut t3_raw) }
+        let t3 = write_loose(repo, "tree", t3_raw)?
+        let c3 = write_loose(repo, "commit", "tree $t3\nparent $c2\nauthor A <a@x> 1700000002 +0000\ncommitter C <c@x> 1700000002 +0000\n\nsymlink side\n")?
+        std.sys.write_text("$repo/.git/refs/heads/main", "$c3\n")?
+        // Zero-OID collision under core.abbrev=4 extends 0000 -> 000000 for add, delete, and type-change patches.
+        let (add_d, add_e) = run(["-C", repo.clone(), "diff", c1.clone(), c2.clone(), "--", "side"])
+        assert add_d.code == 0 && add_e == "" && bgit.util.text(add_d.text).contains("index 000000..${b_side[..4]}\n")
+        let (del_d, del_e) = run(["-C", repo.clone(), "diff", c2.clone(), c1.clone(), "--", "side"])
+        assert del_d.code == 0 && del_e == "" && bgit.util.text(del_d.text).contains("index ${b_side[..4]}..000000\n")
+        for (raw, want_zero, want_len) in [("4", "000000", 4u64), ("12", "000000000000", 12), ("no", "0".repeat(40), 40)] {
+            std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n\tabbrev = $raw\n")?
+            let (tc, tce) = run(["-C", repo.clone(), "diff", c2.clone(), c3.clone(), "--", "side"])
+            let txt = bgit.util.text(tc.text)
+            assert tc.code == 0 && tce == "" && txt.contains("index ${b_side[..want_len]}..$want_zero\n") && txt.contains("index $want_zero..${b_link[..want_len]}\n")
+        }
+        // Last-flag-wins precedence between --oneline and --format=... for both log and show.
+        std.sys.write_text("$repo/.git/config", "[core]\n\tbare = false\n")?
+        let (lp1, lpe1) = run(["-C", repo.clone(), "log", "--oneline", "--format=%P", "-1"])
+        assert lp1.code == 0 && lpe1 == "" && bgit.util.text(lp1.text) == "$c2\n"
+        let (lp2, lpe2) = run(["-C", repo.clone(), "log", "--format=%P", "--oneline", "-1"])
+        assert lp2.code == 0 && lpe2 == "" && bgit.util.text(lp2.text) == "${c3[..7]} symlink side\n"
+        let (lh1, lhe1) = run(["-C", repo.clone(), "log", "--oneline", "--format=%h", "-1"])
+        assert lh1.code == 0 && lhe1 == "" && bgit.util.text(lh1.text) == "${c3[..7]}\n"
+        let (lh2, lhe2) = run(["-C", repo.clone(), "log", "--format=%h", "--oneline", "-1"])
+        assert lh2.code == 0 && lhe2 == "" && bgit.util.text(lh2.text) == "${c3[..7]} symlink side\n"
+        let (sp1, spe1) = run(["-C", repo.clone(), "show", "-s", "--oneline", "--format=%P", "HEAD"])
+        assert sp1.code == 0 && spe1 == "" && bgit.util.text(sp1.text) == "$c2\n"
+        let (sp2, spe2) = run(["-C", repo.clone(), "show", "-s", "--format=%P", "--oneline", "HEAD"])
+        assert sp2.code == 0 && spe2 == "" && bgit.util.text(sp2.text) == "${c3[..7]} symlink side\n"
+        let (sh1, she1) = run(["-C", repo.clone(), "show", "-s", "--oneline", "--format=%h", "HEAD"])
+        assert sh1.code == 0 && she1 == "" && bgit.util.text(sh1.text) == "${c3[..7]}\n"
+        let (sh2, she2) = run(["-C", repo.clone(), "show", "-s", "--format=%h", "--oneline", "HEAD"])
+        assert sh2.code == 0 && she2 == "" && bgit.util.text(sh2.text) == "${c3[..7]} symlink side\n"
     }
 }

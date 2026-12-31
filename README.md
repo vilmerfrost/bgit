@@ -40,7 +40,7 @@ Set `BGIT_LOCK_FENCE=1` in the environment to disable `--no-fence` for every CLI
 | `add <path>... \| -A \| -u` `[-f] [-n] [-v]` | `git add` |
 | `commit -m <message> \| -F <file> [--expected-head <sha>] [--expected-tree <sha>] [--amend] [--no-edit] [--allow-empty] [--author <who>] [--date <when>] [-q]` | `git commit --no-verify`, also to finish a merge; no other hook runs either |
 | `log [--oneline] [--format=<fmt>] [-<n>\|-n <count>\|--limit <count>] [-S <text>] [--grep <pattern>]... [-L <start>,<end>:<file>] [--symbols <name>] [<rev>\|<a> <b>\|<a>..<b>\|<a>...<b>]` | Git medium, short id and subject, or formatted commits; `--symbols` is bgit's own |
-| `show [--stat\|--numstat\|--name-status\|--name-only\|--no-patch] [--format=<fmt>] [<rev>]`, `show <rev>:<path> [-o <file>]` | `git show`; a merge is compared with its first parent; `-o` writes the file to a place of its own |
+| `show [--oneline] [--stat\|--numstat\|--name-status\|--name-only\|--no-patch] [--format=<fmt>] [<rev>]`, `show <rev>:<path> [-o <file>]` | `git show`; a merge is compared with its first parent; `-o` writes the file to a place of its own |
 | `diff [--cached] [--quiet] [--exit-code] [--shortstat] [--no-renames] [--no-color\|--color=never] [--no-ext-diff] [-p\|-u\|--patch\|-s\|--no-patch] [-z] [<rev>\|<a> <b>\|<a>..<b>\|<a>...<b>] [[--] <path>...]` | `git diff --no-renames` |
 | `diff --hunk-index \| --by-symbol [--limit <n>] [--cursor <cursor>]` | one row for each hunk with the function around it, in pages; bgit's own |
 | `lane-diff [--limit <n>] <base> <head>` | what a branch did since it left another: commits, files, hunks, symbols; bgit's own |
@@ -532,11 +532,12 @@ does that; it writes a new file and renames it. Loose objects and packs may have
   user's `git/ignore` and `git/attributes`. Conflicts always have the `merge` style. `init`, `add`, `commit` and `rev-parse` (for
   `core.abbrev`, `core.hooksPath` and `core.warnAmbiguousRefs`) read the user's and the system's files too (`/etc/gitconfig`, or `GIT_CONFIG_SYSTEM`), with their includes.
   So do `status`, `config`, `remote`, `for-each-ref`, `ls-files` and `blame`.
-- **Settings that bgit does not follow are errors, never guesses.** With one of these in the repository's configuration, `status`,
-  `diff`, `diff-stat`, `changed-files`, `merge-tree` and `show <rev>` fail with `Unsupported` (exit code 4): `include.path` and
-  `includeIf`, `core.excludesFile`, `core.attributesFile`, `core.symlinks=false`, and `diff.algorithm` set to `patience` or
-  `minimal` (`myers`, `default` and `histogram` work). `log`, `refs`, `merge-base` and `show <rev>:<path>` do not depend on them
-  and answer.
+- **Settings that bgit does not follow are errors, never guesses.** When the repository's own Git configuration contains
+  `include.path` or `includeIf`, `bgit` fails closed (`Unsupported`, exit code 4, JSON code `unsupported`) across repository
+  commands, because an included file could alter repository settings such as `core.abbrev`. With `core.excludesFile`,
+  `core.attributesFile`, `core.symlinks=false`, or `diff.algorithm` set to `patience` or `minimal` (`myers`, `default` and
+  `histogram` work), `status`, `diff`, `diff-stat`, `changed-files`, `merge-tree` and `show <rev>` fail with `Unsupported`
+  (exit code 4); `log`, `refs`, `merge-base` and `show <rev>:<path>` do not depend on those settings and answer.
 - A hunk header has Git's default function name. `diff.<driver>.xfuncname` is not read.
 - These fail with `Unsupported`: SHA-256 and reftable repositories, split and sparse indexes, grafts, filter and merge drivers
   other than LFS pointers, conflict markers of more than 65,536 characters, a diff of the checkout during an unfinished merge

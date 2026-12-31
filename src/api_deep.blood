@@ -206,7 +206,7 @@ fn Repo.log_lines_at(mut r: Repo, o: LogOptions, lines: str, path: str, abbrev: 
                 r.store.want(cur, bgit.odb.COMMIT, mut raw)?
                 let e = entry_of(cur, raw, r.graph.is_shallow(cur))?
                 let right_short = abbreviate(mut r, ent.oid, .Some(least))?
-                let left_short = if old.mode == 0 { "0".repeat(right_short.len()) } else { abbreviate(mut r, old.oid, .Some(least))? }
+                let left_short = if old.mode == 0 { abbreviate_zero(mut r, least)? } else { abbreviate(mut r, old.oid, .Some(least))? }
                 let left = bgit.patch.Side { short: left_short, mode: old.mode, oid: old.oid, data: std.bytes.Bytes.from_vec(text.clone()) }
                 let right = bgit.patch.Side { short: right_short, mode: ent.mode, oid: ent.oid, data: std.bytes.Bytes.from_vec(data.clone()) }
                 // Git takes as many equal lines around a change as the longest run has, and no fewer than usual. That decides which line heads a hunk.

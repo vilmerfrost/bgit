@@ -163,9 +163,9 @@ JSON: tip, base, commits[{sha,parents[],author,email,date,subject}], count, trun
 withheld[{path,why}]; with -L also commits[].path and commits[].patch
 Example: bgit log -n 20 main..topic -- src
 " },
-    Command { name: "show", flags: "--full-index --stat --numstat --name-only --name-status --no-patch --format= --output= --force --allow-outside", example: "bgit show HEAD", help: "bgit show [--stat|--numstat|--name-only|--name-status|--no-patch] [--format=<fmt>] [<rev>] [-- <path>...] | bgit show <rev>:<path> [-o <file>]
+    Command { name: "show", flags: "--full-index --oneline --stat --numstat --name-only --name-status --no-patch --format= --output= --force --allow-outside", example: "bgit show HEAD", help: "bgit show [--oneline] [--stat|--numstat|--name-only|--name-status|--no-patch] [--format=<fmt>] [<rev>] [-- <path>...] | bgit show <rev>:<path> [-o <file>]
 
-Formats include %H, %h, %P, %p, %s, %an, %ae, %ad and %B. -s omits the patch. --full-index keeps full object ids.
+Formats include %H, %h, %P, %p, %s, %an, %ae, %ad and %B. --oneline prints short id and subject. -s omits the patch. --full-index keeps full object ids.
 A commit with its patch against its first parent, or one file as it was in a commit.
 
   -o, --output <file>   write the file of <rev>:<path> to <file> (relative to -C) in place of standard output.
@@ -742,6 +742,7 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
                     fail bgit.bad_args("$w needs a value (use --format=$value for a literal format)")
                 }
                 a.format = .Some(value)
+                a.oneline = false
             }
             "--sort" => { a.sort.push(value); let _ = sort_keys(a.sort)? }
             "--abbrev-ref" => { if inside is .Some(v) { if v != "strict" && v != "loose" { fail bgit.bad_args("--abbrev-ref needs strict or loose after =, not \"$v\"") } } }
@@ -752,7 +753,7 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
             "--cursor" => { a.cursor = .Some(value) }
             "--base" => { a.base = .Some(value) }
             "--count" => { a.count = number(value, w)? }
-            "--oneline" => { a.oneline = true }
+            "--oneline" => { a.oneline = true; a.format = .None }
             "--name-only" => { a.names = true }
             "--short" => { if inside is .Some(v) { if bgit.util.decimal(v) is .None { fail bgit.bad_args("--short needs a number, not \"$v\"") } } }
             "--no-fence" => {
@@ -977,4 +978,10 @@ test "native diff, ls-files and rev-parse polish flags" {
     assert parse(["for-each-ref", "--format", "--countdown"])?.format == Option.Some("--countdown")
     assert parse(["for-each-ref", "--format", "--sorted"])?.format == Option.Some("--sorted")
     assert parse(["for-each-ref", "--format", "--formatted"])?.format == Option.Some("--formatted")
+    for cmd in ["log", "show"] {
+        let fmt_wins = parse([cmd.clone(), "--oneline", "--format=%P"])?
+        assert !fmt_wins.oneline && fmt_wins.format == Option.Some("%P")
+        let one_wins = parse([cmd.clone(), "--format=%P", "--oneline"])?
+        assert one_wins.oneline && one_wins.format is .None
+    }
 }

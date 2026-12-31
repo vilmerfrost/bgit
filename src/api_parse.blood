@@ -242,6 +242,11 @@ fn abbreviate(mut r: Repo, o: bgit.util.Oid, least: Option<u64>) -> str needs { 
     h[..n].clone()
 }
 
+/// Abbreviate the all-zero OID using the same object-prefix disambiguator as real OIDs.
+fn abbreviate_zero(mut r: Repo, least: u64) -> str needs { std.sys.Fs } fails { GitError } {
+    abbreviate(mut r, bgit.util.zero(), .Some(least))?
+}
+
 /// Two digits for each doubling of the number of objects make a collision unlikely.
 fn digits_for(objects: u64) -> u64 {
     let bits: u64 = 0

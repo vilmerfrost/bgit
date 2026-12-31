@@ -30,6 +30,15 @@ pub fn tag(t: bgit.commit.Tag, include_date: bool, mut out: std.bytes.Bytes) {
     }
 }
 
+/// Render an annotated tag header and message for `git show --oneline` (omits `Tagger:` and `Date:`).
+pub fn tag_oneline(t: bgit.commit.Tag, mut out: std.bytes.Bytes) {
+    out.push_str("tag ${t.name}\n")
+    if t.has_body {
+        out.push_byte('\n')
+        out.push_str(t.message)
+    }
+}
+
 /// Render placeholders in one pass so a percent sign in a commit message stays literal.
 pub fn pretty(oid: bgit.util.Oid, short: str, parents: Vec<bgit.util.Oid>, c: bgit.commit.Shown, format: Option<str>, mut out: std.bytes.Bytes) fails { bgit.GitError } {
     pretty_with(oid, short, parents, [], c, format, mut out)?
@@ -105,6 +114,9 @@ test "annotated tag headers match Git medium and custom formats" {
     let custom = std.bytes.Bytes.new()
     tag(t, false, mut custom)
     assert bgit.util.text(custom) == "tag v1.0\nTagger: Tagger Two <t@e>\n\nRelease v1.0\n"
+    let one = std.bytes.Bytes.new()
+    tag_oneline(t, mut one)
+    assert bgit.util.text(one) == "tag v1.0\n\nRelease v1.0\n"
 }
 
 test "merge parent abbreviations follow supplied short ids and scale with short length" {

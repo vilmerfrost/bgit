@@ -65,22 +65,26 @@ fn names_rev(mut r: bgit.Repo, word: str) -> bool needs { std.sys.Fs } fails { b
 }
 
 fn show_commit(mut r: bgit.Repo, s: bgit.Shown, a: Args, style: StatusStyle, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { bgit.GitError } {
-    let medium = a.format is .None
+    let medium = a.format is .None && !a.oneline
     for i in 0..s.tags.len() {
         if i > 0 { out.push_byte('\n') }
-        bgit.render.tag(s.tags[i], medium, mut out)
+        if a.oneline { bgit.render.tag_oneline(s.tags[i], mut out) } else { bgit.render.tag(s.tags[i], medium, mut out) }
     }
     if a.paths.len() > 0 && r.changed_files(.Single { rev: s.oid.hex() }, a.paths)?.len() == 0 { return }
     if s.tags.len() > 0 && medium { out.push_byte('\n') }
     let head = std.bytes.Bytes.new()
     let least = r.default_abbrev(style.abbrev)?
     let short = r.abbreviate_with(s.oid, least)?
-    let need_parents = (medium && s.parents.len() > 1) || (if a.format is .Some(f) { f.contains("%p") } else { false })
-    if need_parents {
-        let short_parents: Vec<str> = [r.abbreviate_with(p, least)? for p in s.parents]
-        bgit.render.pretty_with(s.oid, short, s.parents, short_parents, s.text, a.format, mut head)?
+    if a.oneline {
+        head.push_str("$short ${s.text.subject}\n")
     } else {
-        bgit.render.pretty(s.oid, short, s.parents, s.text, a.format, mut head)?
+        let need_parents = (medium && s.parents.len() > 1) || (if a.format is .Some(f) { f.contains("%p") } else { false })
+        if need_parents {
+            let short_parents: Vec<str> = [r.abbreviate_with(p, least)? for p in s.parents]
+            bgit.render.pretty_with(s.oid, short, s.parents, short_parents, s.text, a.format, mut head)?
+        } else {
+            bgit.render.pretty(s.oid, short, s.parents, s.text, a.format, mut head)?
+        }
     }
     out.push_bytes(head)
     if a.has("--no-patch") { return }
@@ -96,7 +100,7 @@ fn show_commit(mut r: bgit.Repo, s: bgit.Shown, a: Args, style: StatusStyle, mut
         bgit.render.diff_text(r.patch_with(g, a.paths, !a.has("--full-index"), style.abbrev)?, mut body)
     }
     if body.len() > 0 {
-        if head.len() > 0 { out.push_byte('\n') }
+        if head.len() > 0 && !a.oneline { out.push_byte('\n') }
         out.push_bytes(body)
     }
 }
