@@ -1,4 +1,4 @@
-# AGENTS.md: `bgit`
+# AGENTS.md: `bgit` v2.8.0
 
 ## Rule #1: run `blood guide` first
 
@@ -138,5 +138,5 @@ blood build --release -o ./bgit
 bsynth scan --repo . --json
 ```
 
-The gate is 0 lint findings, 35/35 checks and 0 hazards. Use a new seed each time you change an answer. Put a stock Git first on `PATH`: a `git` shim that
+The gate is 0 lint findings, 139 unit tests, 35/35 checks and 0 hazards. Use a new seed each time you change an answer. Put a stock Git first on `PATH`: a `git` shim that
 asks bgit would compare bgit with itself.

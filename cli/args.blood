@@ -465,6 +465,8 @@ Example: bgit branch --show-current
 " },
     Command { name: "worktree", flags: "", example: "bgit worktree list --json", help: "bgit worktree list --json
 Read checkout paths, HEADs, branches and bare state. Use bsap list . for text.
+
+JSON: worktrees[{path,head,bare,branch}], count (head is null if unborn; branch is full ref or null)
 Example: bgit worktree list --json
 " },
     Command { name: "config", flags: "--worktree --local --global --system --bool --int --null --default= --get --get-all --get-regexp --list", example: "bgit config --get user.name", help: "bgit config [--worktree|--local|--global|--system] [--bool|--int] [--default <value>] [-z] [--get] <name>
