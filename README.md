@@ -1,7 +1,7 @@
 # bgit 2.8.0
 
 Git repositories read and written in process: a library, a command line, and the base for a `.bext` extension. Pure Blood
-`0.0.28`. Use it instead of `git` for `init`, `status`, `add`, `commit`, `log`, `show`, `diff`, `blame`, `refs`, `rev-parse`, `merge-base`
+`0.0.30`. Use it instead of `git` for `init`, `status`, `add`, `commit`, `log`, `show`, `diff`, `blame`, `refs`, `rev-parse`, `merge-base`
 and `merge-tree`, for reading with `config`, `remote`, `ls-files`, `for-each-ref` and `symbolic-ref`, and for the local rewrites `amend`,
 `reset --soft`, `stash` and `branch --prune-merged`. It never starts `git`, a hook, a filter or any other program, it cannot push, and the library declares `.Fs` and `.Scheduler`. Only the CLI links telemetry.
 

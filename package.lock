@@ -4,16 +4,16 @@ Lock {
       name: "bsafe"
       url: "https://github.com/vilmerfrost/bsafe.git"
       version: "0.4.0"
-      commit: "6f9a64ded402a763f7dcd93f07e10cb48268d949"
-      hash: "blake3:23f84222c0873045d1b5bbbc2bf930455cde63e302cabbf9721b6e168cbde42d"
+      commit: "3fdf67b81db1f736e43bbb25644c440523136567"
+      hash: "blake3:49f136b1cfb681387ce644ccadf61efc8542786fa699550b6271444369ca9532"
       caps: [.Fs]
     }
     LockedDep {
       name: "btelemetry"
       url: "https://github.com/vilmerfrost/btelemetry.git"
       version: "0.4.0"
-      commit: "550f76d80d85b262344aac10eccbf5ebeb0be5d8"
-      hash: "blake3:849290a009883154425b259bc42121c2f6d36664f8ae74accd2ce5dd51d37033"
+      commit: "a799c5ae9b9c2e89adea758faba76786eba658ba"
+      hash: "blake3:11a3a088827170601a784162f2231ea05c5daa0c3ff7a9fdab820f39186baa19"
       caps: [.Clock, .Env, .Fs]
       allow_ffi: true
     }
@@ -21,9 +21,9 @@ Lock {
       name: "regex"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.28"
-      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
-      hash: "blake3:4e403bb44039226f861fe18384b2f20dc3f049853fe9547b1a1c4ae54596886c"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:42f8434bc39f7cae8ecae7c61b4977fda13f4e53e66e8e8e7f281e5a90e6071b"
       path: "pkg/regex"
     }
   ]

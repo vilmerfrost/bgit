@@ -6,6 +6,6 @@ Package {
     caps: [.Fs, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Process, .Random, .Stdio]
     deps: [
-        Dep { name: "bsafe", source: .Git { url: "https://github.com/vilmerfrost/bsafe.git", rev: "6f9a64ded402a763f7dcd93f07e10cb48268d949" }, caps: [.Fs] }
+        Dep { name: "bsafe", source: .Git { url: "https://github.com/vilmerfrost/bsafe.git", rev: "3fdf67b81db1f736e43bbb25644c440523136567" }, caps: [.Fs] }
     ]
 }
