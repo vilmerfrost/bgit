@@ -723,7 +723,17 @@ pub fn module_state(path: str, settings: str, news: bool) -> (bgit.util.Oid, Mod
     defer close(move r)
     let s = r.status(StatusOptions { untracked: if news { .Folders } else { .None } })?
     let .Some(head) = s.head else { return (bgit.util.zero(), ModuleState {}) }
-    (head, ModuleState { modified: s.entries.len() > 0, untracked: s.untracked.len() > 0 })
+    let state = ModuleState { untracked: s.untracked.len() > 0 }
+    for entry in s.entries {
+        if entry.submodule is .Some(child) {
+            // Git treats a nested S..U as untracked only. A changed link with no dirty
+            // flags (for example a staged pointer or a missing folder) is a tracked change.
+            state.untracked = state.untracked || child.untracked
+            state.modified = state.modified || child.modified || child.head_mismatch || !child.untracked
+        } else { state.modified = true }
+        if state.modified && state.untracked { break }
+    }
+    (head, state)
 }
 
 /// Whether `path` names nothing at all: no file or folder of the checkout, none in the index, and none in HEAD or one of

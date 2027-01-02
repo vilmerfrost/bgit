@@ -288,7 +288,15 @@ pub fn Tree.examine(mut t: Tree, mut s: bgit.odb.Store, ix: bgit.index.Index, ro
     let out: Vec<Dirty> = []
     for x in sights ?? glance(t.top, eyes(t.conf), ix, rows) {
         match x {
-            .Unlike(d) => if t.modules || ix.rows[d.row].ent.mode != bgit.tree.GITLINK { out.push(d) }
+            .Unlike(change) => {
+                let d = change
+                if ix.rows[d.row].ent.mode == bgit.tree.GITLINK {
+                    if !t.modules { continue }
+                    // A missing or replaced directory has no checkout to compare with the index.
+                    d.submodule = .Some(bgit.ModuleState {})
+                }
+                out.push(d)
+            }
             .Module(row) => {
                 if !t.modules { continue }
                 let (commit, state) = bgit.module_state("${t.top}/${ix.path(row)}", t.settings, t.news)?

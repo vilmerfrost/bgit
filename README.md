@@ -80,7 +80,9 @@ For `show` and `log`, formats include `%H`, `%h`, `%an`, `%ae`, `%ad`, `%aI`, `%
 
 For a staged move, `diff --cached` pairs a deleted and an added path with the same object ID and file type.
 It prints `R100` with both paths in `--name-status` and only the destination in `--name-only`.
-`--numstat` and `--stat` show the move once. JSON uses `old_path` for the source and `path` for the destination.
+`--numstat` and `--stat` show the move once. They keep shared directories and filenames outside the braces.
+Moving `a/f` to `a/b/f` prints `a/{ => b}/f`. The reverse prints `a/{b => }/f`.
+JSON uses `old_path` for the source and `path` for the destination.
 Patch JSON lists these pairs in `renames.files`. Use `--no-renames` for separate deletions and additions.
 Filtering happens before pairing. A path filter that selects only one side shows that side alone.
 
@@ -99,7 +101,8 @@ For example, Git can show `[different]` instead of a count. This setting has no 
 For a submodule, `status --short` uses `M` for a different checked-out commit, `m` for tracked edits and `?`
 for untracked files, in that order of precedence. Porcelain uses `M` for all three.
 JSON gives each changed gitlink an `entries[].submodule` object when the index has the submodule.
-`modified` and `untracked` describe changes inside it. `dirty` is true if either is true.
+`modified` and `untracked` include changes in nested submodules. Both can be true. `dirty` is true if either is true.
+A missing submodule directory has worktree status `D` and all four flags are false. There is no checkout to compare.
 `head_mismatch` compares its checked-out commit with the index. `-uno` excludes untracked files.
 A tracked edit alone adds `-dirty` to the patch and counts as zero inserted and zero deleted lines.
 JSON keeps branch information and root-relative paths, with separate staged additions and deletions.

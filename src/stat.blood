@@ -23,13 +23,17 @@ fn stat_name(f: bgit.FileStat, open: bool) -> str {
         if old.byte(i) != path.byte(i) { break }
         if old.byte(i) == '/' { prefix = i + 1 }
     }
-    for i in 0..n - prefix {
+    // When a directory is inserted or removed, both sides can share the same slash.
+    let overlap: u64 = if prefix > 0 { 1 } else { 0 }
+    for i in 0..n - prefix + overlap {
         let c = old.byte(old.len() - 1 - i)
         if c != path.byte(path.len() - 1 - i) { break }
         if c == '/' { suffix = i + 1 }
     }
     if prefix == 0 && suffix == 0 { return "$old => $path" }
-    "${old[..prefix]}{${old[prefix..old.len() - suffix]} => ${path[prefix..path.len() - suffix]}}${path[path.len() - suffix..]}"
+    let from = std.num.max(prefix, old.len() - suffix)
+    let to = std.num.max(prefix, path.len() - suffix)
+    "${old[..prefix]}{${old[prefix..from]} => ${path[prefix..to]}}${path[path.len() - suffix..]}"
 }
 
 /// A non-interactive Git diffstat has 80 columns, including both margins and the separator.
