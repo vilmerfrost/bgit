@@ -107,15 +107,11 @@ fn hunks_of(path: str, status: str, a: [u8], b: [u8], how: bgit.xdiff.Algorithm)
     let order: Vec<str> = []
     for h in bgit.patch.split(a, at1, all, bgit.patch.CONTEXT) {
         let row = HunkRow { id: "", symbol: "", kind: "", old_start: if h.e1 == h.s1 { h.s1 } else { h.s1 + 1 }, old_lines: h.e1 - h.s1, new_start: if h.e2 == h.s2 { h.s2 } else { h.s2 + 1 }, new_lines: h.e2 - h.s2, added: 0, deleted: 0, anchor: "" }
-        let text = std.bytes.Bytes.new()
-        text.push_str("$path\n")
         // The first symbol on each side; the new one counts more.
         let first: [(str, str); 2] = [("", ""), ("", "")]
         for c in all.view_of()[h.first..h.last + 1] {
             row.added += c.n2
             row.deleted += c.n1
-            for i in c.i1..c.i1 + c.n1 { text.push_byte('-'); text.push_bytes(a[at1[i]..at1[i + 1]]) }
-            for i in c.i2..c.i2 + c.n2 { text.push_byte('+'); text.push_bytes(b[at2[i]..at2[i + 1]]) }
             if row.anchor == "" { row.anchor = anchor_of(b, at2, c.i2, c.i2 + c.n2) }
             if row.anchor == "" { row.anchor = anchor_of(a, at1, c.i1, c.i1 + c.n1) }
             for old in [true, false] {
@@ -134,10 +130,7 @@ fn hunks_of(path: str, status: str, a: [u8], b: [u8], how: bgit.xdiff.Algorithm)
         let around = if first[0].0 != "" { first[0].clone() } else { first[1].clone() }
         row.symbol = around.0.clone()
         row.kind = around.1.clone()
-        let id: str = bgit.util.object_id("hunk", text).hex()[..12].clone()
-        let nth = (seen.lookup(id) ?? 0) + 1
-        seen.insert(id.clone(), nth)
-        row.id = if nth == 1 { id } else { "$id-$nth" }
+        row.id = bgit.patch.identifier(path, a, b, at1, at2, all.view_of()[h.first..h.last + 1], mut seen)
         out.added += row.added
         out.deleted += row.deleted
         out.hunks.push(row)

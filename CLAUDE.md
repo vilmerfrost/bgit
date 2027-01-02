@@ -4,7 +4,7 @@
    write Blood code. Never guess Rust or Zig syntax.
 2. Follow [AGENTS.md](AGENTS.md): 0% Python, the library has `caps: [.Fs, .Scheduler]` and starts nothing, `provide { std.sys.Host }` stands in
    `cli/main.blood` and `test` blocks only, functions of 450 lines or less, fail closed.
-3. Gate: `blood check && blood lint && blood test` (`139` tests), `blood build --release -o ./bgit`, `./bgit torture-check --all` (`35/35`), then
+3. Gate: `blood check && blood lint && blood test` (`141` tests), `blood build --release -o ./bgit`, `./bgit torture-check --all` (`36/36`), then
    `bsynth scan --repo . --json` (0 hazards).
 4. Stock Git is the judge of every answer and of every byte that `init`, `add`, `commit` and the local rewrites write. A difference is a bug or a line in the
    README under "Where it differs from Git".

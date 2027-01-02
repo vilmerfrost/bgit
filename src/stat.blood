@@ -7,6 +7,31 @@ fn scaled(n: u64, width: u64, peak: u64) -> u64 {
     1 + n * (width - 1) / peak
 }
 
+fn stat_name(f: bgit.FileStat, open: bool) -> str {
+    let dst = std.bytes.Bytes.new()
+    if open { bgit.util.push_quoted_open(mut dst, f.path) } else { bgit.util.push_quoted(mut dst, f.path) }
+    let .Some(old) = f.old_path else { return bgit.util.text(dst) }
+    let src = std.bytes.Bytes.new()
+    if open { bgit.util.push_quoted_open(mut src, old) } else { bgit.util.push_quoted(mut src, old) }
+    if src.len() != old.len() || dst.len() != f.path.len() { return "${bgit.util.text(src)} => ${bgit.util.text(dst)}" }
+    // Git keeps complete shared directories outside the braces.
+    let path = f.path.clone()
+    let prefix: u64 = 0
+    let suffix: u64 = 0
+    let n = std.num.min(old.len(), path.len())
+    for i in 0..n {
+        if old.byte(i) != path.byte(i) { break }
+        if old.byte(i) == '/' { prefix = i + 1 }
+    }
+    for i in 0..n - prefix {
+        let c = old.byte(old.len() - 1 - i)
+        if c != path.byte(path.len() - 1 - i) { break }
+        if c == '/' { suffix = i + 1 }
+    }
+    if prefix == 0 && suffix == 0 { return "$old => $path" }
+    "${old[..prefix]}{${old[prefix..old.len() - suffix]} => ${path[prefix..path.len() - suffix]}}${path[path.len() - suffix..]}"
+}
+
 /// A non-interactive Git diffstat has 80 columns, including both margins and the separator.
 pub fn graph(d: bgit.DiffStat, mut out: std.bytes.Bytes) { graph_open(d, false, mut out) }
 
@@ -18,9 +43,7 @@ pub fn graph_open(d: bgit.DiffStat, open: bool, mut out: std.bytes.Bytes) {
     let peak: u64 = 0
     let binary = false
     for f in d.files {
-        let quoted = std.bytes.Bytes.new()
-        if open { bgit.util.push_quoted_open(mut quoted, f.path) } else { bgit.util.push_quoted(mut quoted, f.path) }
-        let name = bgit.util.text(quoted)
+        let name = stat_name(f, open)
         longest = std.num.max(longest, bgit.util.columns(name))
         peak = std.num.max(peak, f.added + f.deleted)
         binary = binary || f.binary
@@ -54,6 +77,7 @@ pub fn graph_open(d: bgit.DiffStat, open: bool, mut out: std.bytes.Bytes) {
         out.push_str(" $name")
         repeat_byte(mut out, ' ', width - std.num.min(width, bgit.util.columns(name)))
         out.push_str(" | ")
+        if f.binary && f.old_path.is_some() { out.push_str("Bin\n"); continue }
         if f.binary { out.push_str("Bin ${f.old_bytes} -> ${f.new_bytes} bytes\n"); continue }
         if f.withheld is .Some(_) { out.push_str("?\n"); continue }
         let n = f.added + f.deleted

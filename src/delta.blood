@@ -5,6 +5,7 @@ namespace bgit.delta
 
 /// Mode 0: the side has no such path.
 pub struct Change {
+    pub old_path: Option<str> = .None
     pub path: str
     pub old: bgit.tree.Ent
     pub new: bgit.tree.Ent
@@ -18,9 +19,9 @@ const NONE: bgit.tree.Ent = bgit.tree.Ent { mode: 0, oid: bgit.util.Oid { a: 0, 
 
 fn kind(mode: u32) -> u32 { mode & 61440 }
 
-/// The letter of `git diff --name-status` without rename detection.
+/// The status of `git diff --name-status`, including exact renames.
 pub fn Change.letter(c: Change) -> str {
-    if c.old.mode == 0 { "A" } else if c.new.mode == 0 { "D" } else if kind(c.old.mode) != kind(c.new.mode) { "T" } else { "M" }
+    if c.old_path.is_some() { "R100" } else if c.old.mode == 0 { "A" } else if c.new.mode == 0 { "D" } else if kind(c.old.mode) != kind(c.new.mode) { "T" } else { "M" }
 }
 
 fn put(mut out: Vec<Change>, spec: bgit.spec.Spec, path: str, old: bgit.tree.Ent, new: bgit.tree.Ent) {
@@ -205,6 +206,43 @@ pub fn cached(mut s: bgit.odb.Store, tree: Option<bgit.util.Oid>, ix: bgit.index
     out
 }
 
+// Pair in destination order. Prefer the same basename, then the earliest
+// unused source. Each queue is walked at most once, even for many empty files.
+pub fn paired(move list: Vec<Change>) -> Vec<Change> {
+    if !list.any({ c => c.new.mode == 0 }) || !list.any({ c => c.old.mode == 0 }) { return list }
+    let first: Map<str, u64> = Map.new()
+    let next = Vec.filled<[u64; 2]>(list.len(), [list.len(), list.len()])
+    let used = Vec.filled<bool>(list.len(), false)
+    for k in 0..list.len() {
+        let i = list.len() - 1 - k
+        if list[i].new.mode != 0 { continue }
+        let key = "${kind(list[i].old.mode)}:${list[i].old.oid.hex()}"
+        let keys = ["$key/${bgit.util.base(list[i].path)}", key.clone()]
+        for j in 0..2 {
+            next[i][j] = first.lookup(keys[j]) ?? list.len()
+            first.insert(keys[j].clone(), i)
+        }
+    }
+    for i in 0..list.len() {
+        if list[i].old.mode != 0 { continue }
+        let key = "${kind(list[i].new.mode)}:${list[i].new.oid.hex()}"
+        let keys = ["$key/${bgit.util.base(list[i].path)}", key.clone()]
+        for j in 0..2 {
+            let from = first.lookup(keys[j]) ?? list.len()
+            while from < list.len() && used[from] { from = next[from][j] }
+            first.insert(keys[j].clone(), from)
+            if from == list.len() { continue }
+            used[from] = true
+            let old = list[from].old
+            let name = list[from].path.clone()
+            list[i].old = old
+            list[i].old_path = .Some(name)
+            break
+        }
+    }
+    [list[i].clone() for i in 0..list.len() if !used[i]]
+}
+
 /// `git diff-files`: the index against the worktree.
 pub fn files(ix: bgit.index.Index, dirty: Vec<bgit.work.Dirty>) -> Vec<Change> {
     [Change { path: ix.path(d.row).to_owned(), old: if ix.rows[d.row].intent { NONE } else { ix.rows[d.row].ent }, new: bgit.tree.Ent { mode: d.mode, oid: d.commit }, live: true, soiled: d.soiled } for d in dirty if !(d.gone && ix.rows[d.row].intent)]
@@ -225,6 +263,16 @@ pub fn worktree(move staged: Vec<Change>, ix: bgit.index.Index, dirty: Vec<bgit.
     }
     while i < staged.len() { out.push(staged[i].clone()); i += 1 }
     out
+}
+
+test "identical staged sources prefer the basename and are consumed once" {
+    let blob = bgit.tree.Ent { mode: bgit.tree.FILE, oid: bgit.odb.EMPTY_TREE }
+    let changes: Vec<Change> = []
+    for path in ["a/f", "a/g"] { changes.push(Change { path: path.clone(), old: blob, new: NONE, live: false, soiled: false }) }
+    for path in ["b/g", "b/h", "z"] { changes.push(Change { path: path.clone(), old: NONE, new: blob, live: false, soiled: false }) }
+    let got = paired(move changes)
+    assert got.len() == 3 && got[0].old_path == .Some("a/g") && got[1].old_path == .Some("a/f")
+    assert got[0].letter() == "R100" && got[2].letter() == "A"
 }
 
 test "letters" {

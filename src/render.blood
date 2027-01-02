@@ -83,7 +83,16 @@ pub fn status_json(s: bgit.Status, mut w: bgit.json.Writer) {
     w.kb("clean", s.is_clean())
     w.key("entries")
     w.open('[')
-    for e in s.entries { w.open('{'); w.kv("status", e.code); w.kv("path", e.path); w.close('}') }
+    for e in s.entries {
+        w.open('{'); w.kv("status", e.code); w.kv("path", e.path)
+        if e.submodule is .Some(state) {
+            w.key("submodule"); w.open('{')
+            w.kb("dirty", state.dirty()); w.kb("modified", state.modified)
+            w.kb("untracked", state.untracked); w.kb("head_mismatch", state.head_mismatch)
+            w.close('}')
+        }
+        w.close('}')
+    }
     for p in s.untracked { w.open('{'); w.kv("status", "??"); w.kv("path", p); w.close('}') }
     w.close(']')
     w.kn("count", s.entries.len() + s.untracked.len())
@@ -196,9 +205,26 @@ pub fn file_json(f: bgit.File, mut w: bgit.json.Writer) {
 
 pub fn diff_text(d: bgit.Diff, mut out: std.bytes.Bytes) { out.push_bytes(d.patch); withheld_text(d.withheld, mut out) }
 
+pub fn annotated(d: bgit.Diff, mut out: std.bytes.Bytes) {
+    let start: u64 = 0
+    for h in d.hunks {
+        out.push_bytes(d.patch.view_of()[start..h.offset])
+        out.push_str("hunk-id ${h.id}\n")
+        start = h.offset
+    }
+    out.push_bytes(d.patch.view_of()[start..])
+    withheld_text(d.withheld, mut out)
+}
+
 pub fn diff_json(d: bgit.Diff, mut w: bgit.json.Writer) {
     w.open('{')
     w.content(d.patch)
+    w.key("hunks"); w.open('[')
+    for h in d.hunks {
+        w.open('{'); w.kv("id", h.id); w.kv("path", h.path); w.kn("offset", h.offset); w.close('}')
+    }
+    w.close(']')
+    if d.renames.len() > 0 { w.key("renames"); changed_json(d.renames, mut w) }
     withheld_json(d.withheld, mut w)
     w.close('}')
 }
@@ -207,7 +233,7 @@ pub fn diff_json(d: bgit.Diff, mut w: bgit.json.Writer) {
 pub fn stat_text(d: bgit.DiffStat, mut out: std.bytes.Bytes) {
     for f in d.files {
         if !(f.withheld is .None) { out.push_str("?\t?\t") } else if f.binary { out.push_str("-\t-\t") } else { out.push_str("${f.added}\t${f.deleted}\t") }
-        line_path(mut out, f.path)
+        out.push_str(stat_name(f, false)); out.push_byte('\n')
     }
 }
 
@@ -215,6 +241,7 @@ pub fn stat_text(d: bgit.DiffStat, mut out: std.bytes.Bytes) {
 pub fn stat_nul(d: bgit.DiffStat, mut out: std.bytes.Bytes) {
     for f in d.files {
         if !(f.withheld is .None) { out.push_str("?\t?\t") } else if f.binary { out.push_str("-\t-\t") } else { out.push_str("${f.added}\t${f.deleted}\t") }
+        if f.old_path is .Some(old) { out.push_byte(0); out.push_str(old); out.push_byte(0) }
         out.push_str(f.path); out.push_byte(0)
     }
 }
@@ -227,6 +254,7 @@ pub fn stat_json(d: bgit.DiffStat, mut w: bgit.json.Writer) {
         w.open('{')
         w.kv("status", f.status)
         w.kv("path", f.path)
+        if f.old_path is .Some(old) { w.kv("old_path", old) }
         if f.withheld is .Some(why) { w.kv("withheld", why) } else if f.binary { w.kb("binary", true) } else { w.kn("added", f.added); w.kn("deleted", f.deleted) }
         w.close('}')
     }
@@ -242,10 +270,10 @@ pub fn names_text(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in 
 /// `git diff --name-only -z`: raw paths terminated with NUL.
 pub fn names_nul(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { out.push_str(c.path); out.push_byte(0) } }
 
-pub fn changed_text(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { out.push_str(c.status); out.push_byte('\t'); line_path(mut out, c.path) } }
+pub fn changed_text(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { out.push_str(c.status); out.push_byte('\t'); if c.old_path is .Some(old) { bgit.util.push_quoted(mut out, old); out.push_byte('\t') }; line_path(mut out, c.path) } }
 
 /// `git diff --name-status -z`: status, NUL, raw path, NUL.
-pub fn changed_nul(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { out.push_str(c.status); out.push_byte(0); out.push_str(c.path); out.push_byte(0) } }
+pub fn changed_nul(list: Vec<bgit.Changed>, mut out: std.bytes.Bytes) { for c in list { out.push_str(c.status); out.push_byte(0); if c.old_path is .Some(old) { out.push_str(old); out.push_byte(0) }; out.push_str(c.path); out.push_byte(0) } }
 
 test "diff NUL renderers leave paths unquoted" {
     let list: Vec<bgit.Changed> = [bgit.Changed { path: "sp ace/café.txt", status: "M" }, bgit.Changed { path: "a\"b", status: "A" }]
@@ -273,7 +301,7 @@ pub fn changed_json(list: Vec<bgit.Changed>, mut w: bgit.json.Writer) {
     w.open('{')
     w.key("files")
     w.open('[')
-    for c in list { w.open('{'); w.kv("status", c.status); w.kv("path", c.path); w.close('}') }
+    for c in list { w.open('{'); w.kv("status", c.status); w.kv("path", c.path); if c.old_path is .Some(old) { w.kv("old_path", old) }; w.close('}') }
     w.close(']')
     w.kn("count", list.len())
     w.close('}')

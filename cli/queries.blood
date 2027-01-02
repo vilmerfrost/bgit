@@ -209,7 +209,7 @@ fn blame(a: Args) -> Output needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fai
     let width: u64 = 0
     for i in ids { width = std.num.max(width, i.len()) }
     // A commit without a parent gets a caret. git 2.56 and later widen the ids for it only when one is there; older ones always do.
-    let wide = std.num.min(width + (if b.commits.any({ c => c.boundary }) { 1 } else { 0 }), 40)
+    let wide = std.num.min(width + (if a.has("--legacy-width") || b.commits.any({ c => c.boundary }) { 1 } else { 0 }), 40)
     let author: u64 = 0
     let who: Map<bgit.util.Oid, u64> = Map.new()
     let now = std.sys.Clock.wall().ns / 1000000000

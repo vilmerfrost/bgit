@@ -1,0 +1,109 @@
+namespace bgit.cli.torture
+
+// Compare the executable, including its abbreviated index lines, with stock Git.
+fn review_diff(l: bgit.cli.lab.Lab) -> str needs { std.sys.Env, std.sys.Process } fails { bgit.cli.lab.Broken } {
+    let result = bgit.cli.lab.sh(l, r#"git init -q -b main outer
+cd outer
+git init -q -b main sub
+echo tracked > sub/file
+git -C sub add file
+git -C sub commit -qm base
+git add sub 2>/dev/null
+git commit -qm base
+echo edit >> sub/file
+same() {
+    if [ "$1" = diff ] && [ "${2-}" = --cached ]; then
+        shift
+        git diff -M "$@" > "$HOME/want"
+        set -- diff "$@"
+    else
+        git "$@" > "$HOME/want"
+    fi
+    "$BGIT" "$@" > "$HOME/got"
+    cmp -s "$HOME/want" "$HOME/got" || { echo "$*" >&2; diff -u "$HOME/want" "$HOME/got" >&2; exit 1; }
+}
+same diff
+same diff --numstat
+same diff --stat
+same diff HEAD
+same diff HEAD --numstat
+same status --short
+same status --porcelain
+same status -sz
+state() {
+    case "$("$BGIT" status --json)" in
+        *"\"submodule\":{\"dirty\":$1,\"modified\":$2,\"untracked\":$3,\"head_mismatch\":$4}"*) ;;
+        *) echo "wrong module state: $*" >&2; exit 1 ;;
+    esac
+}
+state true true false false
+echo new > sub/new
+state true true true false
+same status --short
+git -C sub commit -qam changed
+state true false true true
+same status --short
+same diff
+same diff --numstat
+git add sub
+state true false true false
+git commit -qm pointer
+same status --short
+same status -uno -s
+mkdir -p a/b a/c
+echo first > old
+echo second > a/b/file
+echo third > a/from
+printf 'bin\0data' > binary
+git add old a binary
+git commit -qm before
+git mv old 'new path'
+git mv a/b/file a/c/file
+git mv a/from a/to
+git mv binary other
+for flags in '' '--name-only' '--name-status' '--numstat' '--stat' '--shortstat' '--name-status -z' '--numstat -z' '--no-renames --name-status' '--numstat HEAD' '--name-only -- old'; do
+    same diff --cached $flags
+done
+for format in --numstat --stat --name-status; do
+    case "$("$BGIT" diff --cached "$format" --json)" in
+        *'"status":"R100","path":"new path","old_path":"old"'*'"count":4'*) ;;
+        *) echo "rename JSON $format" >&2; exit 1 ;;
+    esac
+done
+git commit -qm renamed
+echo next >> 'new path'
+git commit -qam second
+git blame -L 2,2 -- 'new path' > "$HOME/want"
+"$BGIT" blame --legacy-width -L 2,2 -- 'new path' > "$HOME/legacy"
+if [ "$(cut -d ' ' -f1 "$HOME/want" | wc -c)" -eq 8 ]; then
+    same blame -L 2,2 -- 'new path'
+    git -c core.abbrev=8 blame -L 2,2 -- 'new path' > "$HOME/want"
+fi
+cmp "$HOME/want" "$HOME/legacy"
+test "$("$BGIT" blame --json 'new path')" = "$("$BGIT" blame --legacy-width --json 'new path')"
+echo again >> 'new path'
+same diff
+"$BGIT" diff --hunk-id > "$HOME/ids"
+id=$(awk '/^hunk-id / {print $2}' "$HOME/ids")
+test -n "$id"
+case "$("$BGIT" diff --json)" in *"\"id\":\"$id\""*) ;; *) exit 1 ;; esac
+case "$("$BGIT" diff --hunk-index --json)" in *"\"id\":\"$id\""*) ;; *) exit 1 ;; esac
+test "$("$BGIT" diff --json)" = "$("$BGIT" diff --json --hunk-id)"
+before=$(git rev-parse HEAD)
+"$BGIT" explain --json -- commit -m blocked > "$HOME/reason"
+test "$(git rev-parse HEAD)" = "$before"
+"$BGIT" explain --json -- show HEAD:a/to -o unwanted > "$HOME/reason"
+test ! -e unwanted
+case "$(BGIT_LOCK_FENCE=1 "$BGIT" explain --json -- status --no-fence)" in
+    *'"exit_code":3,"reason_code":"refused","feature":"BGIT_LOCK_FENCE"'*) ;;
+    *) exit 1 ;;
+esac
+git config include.path absent
+case "$("$BGIT" explain --json -- status)" in
+    *'"exit_code":4,"reason_code":"unsupported","feature":"include.path"'*'"git_command":"git status"'*) ;;
+    *) exit 1 ;;
+esac
+echo ok"#, [])?
+    need(result.trim() == "ok", "gitlink comparison did not finish")?
+    "gitlinks, exact renames and blame match Git. Checked JSON, hunk IDs and read-only explanations"
+}

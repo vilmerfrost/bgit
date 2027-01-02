@@ -36,21 +36,22 @@ Set `BGIT_LOCK_FENCE=1` in the environment to disable `--no-fence` for every CLI
 | Command | Answers like |
 |---|---|
 | `init [-b <branch>] [--bare] [-q] [-c <name>=<value>] [<directory>]` | `git init` |
+| `explain [--json] [--] <command> [arguments]` | Diagnose the result of a command with the current files and settings |
 | `status [-s\|--short\|--porcelain[=v1]] [-b\|--branch] [-z] [--no-renames] [-uno\|-unormal\|-uall] [--ignore-submodules[=all]]` | `git status --porcelain --branch` by default, or the requested format |
 | `add <path>... \| -A \| -u` `[-f] [-n] [-v]` | `git add` |
 | `commit -m <message> \| -F <file> [--expected-head <sha>] [--expected-tree <sha>] [--amend] [--no-edit] [--allow-empty] [--author <who>] [--date <when>] [-q]` | `git commit --no-verify`, also to finish a merge; no other hook runs either |
 | `log [--oneline] [--format=<fmt>] [-<n>\|-n <count>\|--limit <count>] [-S <text>] [--grep <pattern>]... [-L <start>,<end>:<file>] [--symbols <name>] [<rev>\|<a> <b>\|<a>..<b>\|<a>...<b>]` | Git medium, short id and subject, or formatted commits; `--symbols` is bgit's own |
 | `show [--oneline] [--stat\|--numstat\|--name-status\|--name-only\|--no-patch] [--format=<fmt>] [<rev>]`, `show <rev>:<path> [-o <file>]` | `git show`; a merge is compared with its first parent; `-o` writes the file to a place of its own |
-| `diff [--cached] [--quiet] [--exit-code] [--shortstat] [--no-renames] [--no-color\|--color=never] [--no-ext-diff] [-p\|-u\|--patch\|-s\|--no-patch] [-z] [<rev>\|<a> <b>\|<a>..<b>\|<a>...<b>] [[--] <path>...]` | `git diff --no-renames` |
+| `diff [--hunk-id] [--cached] [--quiet] [--exit-code] [--shortstat] [--no-renames] [--no-color\|--color=never] [--no-ext-diff] [-p\|-u\|--patch\|-s\|--no-patch] [-z] [<rev>\|<a> <b>\|<a>..<b>\|<a>...<b>] [[--] <path>...]` | `git diff`, with exact rename detection for staged changes |
 | `diff --hunk-index \| --by-symbol [--limit <n>] [--cursor <cursor>]` | one row for each hunk with the function around it, in pages; bgit's own |
 | `lane-diff [--limit <n>] <base> <head>` | what a branch did since it left another: commits, files, hunks, symbols; bgit's own |
 | `trial-merge [--allow-unrelated-histories] <ours> <theirs>` | `git merge-tree --write-tree -X no-renames` without a write: the tree, or each conflict with its lines |
 | `amend (--no-edit \| -m <message>) [--dry-run] [--allow-local-rewrite]` | `git commit --amend` with guards; the old id is printed |
 | `reset --soft [--dry-run] <rev>` | `git reset --soft`; the old id is printed |
 | `stash [push [-m <message>] \| list \| show [-p] \| apply \| pop \| drop] [<stash>]` | `git stash`, on the same stack |
-| `diff-stat` or `diff --numstat` (same arguments as `diff`) | `git diff --no-renames --numstat` |
-| `diff --name-only` (same arguments as `diff`) | `git diff --no-renames --name-only` |
-| `diff --name-status` or `changed-files` (as `diff`) | `git diff --no-renames --name-status` |
+| `diff-stat` or `diff --numstat` (same arguments as `diff`) | `git diff --numstat` with the same rename rules as `diff` |
+| `diff --name-only` (same arguments as `diff`) | `git diff --name-only` with the same rename rules as `diff` |
+| `diff --name-status` or `changed-files` (as `diff`) | `git diff --name-status` with the same rename rules as `diff` |
 | `diff --stat` | Git's graph and totals for a non-interactive 80-column display |
 | `diff --check` | added-line whitespace and conflict markers, exit 2 for issues |
 | `branch --show-current` | the branch, even before a commit, or no output for detached HEAD |
@@ -59,14 +60,14 @@ Set `BGIT_LOCK_FENCE=1` in the environment to disable `--no-fence` for every CLI
 | `refs [<folder>]` | `git show-ref` |
 | `rev-parse [<flag>...] [<rev>...]` | `git rev-parse`, for the flags and revisions below |
 | `merge-base [--all \| --is-ancestor] <a> <b>` | `git merge-base` |
-| `blame [-L <start>,<end>] [<rev>] [--] <file>` | `git blame` |
+| `blame [--legacy-width] [-L <start>,<end>] [<rev>] [--] <file>` | `git blame` |
 | `config [--worktree\|--local\|--global\|--system] [--bool\|--int] [--default <value>] [-z] [--get] <name>`, `--get-all <name>`, `--get-regexp <pattern>`, `--list` | `git config`, reading only |
 | `ls-files [-c] [-o] [-m] [-d] [-i] [-s] [-u] [--exclude-standard] [--full-name] [-z] [--error-unmatch] [--deduplicate] [--] [<path>...]` | `git ls-files` |
 | `for-each-ref [--format=<format>] [--count=<n>] [--sort=[-]<key>]... [<pattern>...]` | `git for-each-ref` |
 | `remote [-v]`, `remote get-url [--push] <name>` | `git remote` |
 | `symbolic-ref [--short] [-q] <name>` | `git symbolic-ref`, reading only |
 | `merge-tree [--allow-unrelated-histories] [<base>] <ours> <theirs>` | `git merge-tree --write-tree -X no-renames`: the tree, then a kind and a path for each conflict |
-| `torture-check [--all] [--only <n>] [--seed <n>] [--rounds <n>]` | the 35 checks below |
+| `torture-check [--all] [--only <n>] [--seed <n>] [--rounds <n>]` | the 36 checks below |
 | `call <function> <json>` | what a `.bext` extension answers |
 
 `log -5`, `log -n 5`, `log --limit 5` and `log --limit=5` each show up to five commits. The default is 50.
@@ -77,12 +78,30 @@ Choose one diff output mode. `--cached` and `--staged` compare the index with a 
 For `show` and `log`, formats include `%H`, `%h`, `%an`, `%ae`, `%ad`, `%aI`, `%at`, `%P`, `%p`, `%s`, `%B`, `%n`, `%x09` and `%%`.
 `show -s` omits the patch. `--oneline` keeps the full log JSON.
 
+For a staged move, `diff --cached` pairs a deleted and an added path with the same object ID and file type.
+It prints `R100` with both paths in `--name-status` and only the destination in `--name-only`.
+`--numstat` and `--stat` show the move once. JSON uses `old_path` for the source and `path` for the destination.
+Patch JSON lists these pairs in `renames.files`. Use `--no-renames` for separate deletions and additions.
+Filtering happens before pairing. A path filter that selects only one side shows that side alone.
+
+Run `bgit explain --json -- status` or replace `status` with the original command and arguments.
+It checks the current state without keeping a command history. A diagnosis exits 0 and returns `exit_code`,
+`reason_code`, `feature`, `message` and a suggested `git_command` (null on success). For example, a config
+include can give exit 4, `unsupported`, `include.path` and `git status`. A refusal gives exit 3 and a safe
+inspection command. `add` runs in dry-run mode. Other writes are refused before dispatch.
+Place `--json` before the target command. Options after the target belong to that command.
+
 Bare `bgit status` includes the branch. With `--porcelain`, `--porcelain=v1`, `--short`, `-s` or `-z`, add `-b` or `--branch`
 for the `##` line. Porcelain and NUL output use paths from the repository root. Short text uses paths from the current folder
 unless `status.relativePaths=false`. Short status supports default terminal colors and disabled color. Forced color and `status.branch`
 require Git (exit 4). When `status.aheadBehind` is set, `-s -b` also exits 4 with empty stdout.
 For example, Git can show `[different]` instead of a count. This setting has no effect on `--porcelain -b` or `-s -z -b`.
-Short text also leaves changed submodules to Git.
+For a submodule, `status --short` uses `M` for a different checked-out commit, `m` for tracked edits and `?`
+for untracked files, in that order of precedence. Porcelain uses `M` for all three.
+JSON gives each changed gitlink an `entries[].submodule` object when the index has the submodule.
+`modified` and `untracked` describe changes inside it. `dirty` is true if either is true.
+`head_mismatch` compares its checked-out commit with the index. `-uno` excludes untracked files.
+A tracked edit alone adds `-dirty` to the patch and counts as zero inserted and zero deleted lines.
 JSON keeps branch information and root-relative paths, with separate staged additions and deletions.
 With both staged deletions and additions, bgit exits 4 before printing text so Git can detect renames.
 Use `--no-renames` to see separate deletions and additions. Configured copy detection also needs Git unless
@@ -134,7 +153,12 @@ Amend preserves the original author and date unless overridden. Hooks never run.
 `diff --check --json` reports `clean` and `diagnostics`. Commit JSON from `show` keeps `sha`, `tree`, `parents`, identities, dates, subject, message and `diff`.
 Stat and name modes add `stat` or `changes` to that object.
 
-### Hunks in pages
+### Hunk IDs and pages
+
+`diff --json` includes `hunks` with each `id`, `path` and zero-based byte `offset` of the `@@` header
+in the decoded patch. `diff --hunk-id` adds a `hunk-id <id>` line before each header in text output.
+Omit the flag for an ordinary patch. Both forms use the hunk index hash of the path and changed lines.
+Repeated edits in one file get suffixes such as `-2`. Binary and withheld files give no IDs.
 
 `diff --hunk-index` gives one row for each hunk without its text: where it is, how many lines it adds and deletes, the innermost
 function, type or other symbol around it, and an `anchor`, which is its first changed line. `--by-symbol` gathers the same rows by symbol.
@@ -428,7 +452,7 @@ All functions say `needs { std.sys.Fs } fails { bgit.GitError }`, unless a line 
 | Function | Gives |
 |---|---|
 | `bgit.open(path, move options) -> Repo`, `bgit.close(move r)` | the repository around `path`; `close` cannot fail |
-| `Options { settings: str = "", fence: Option<FencePolicy> }` | `settings`: the folder with the user's `git/ignore` and `git/attributes`; the fence is on by default |
+| `Options { settings: str = "", fence: Option<FencePolicy>, staged_renames: bool = false, hunk_ids: bool = false }` | `settings`: the folder with the user's `git/ignore` and `git/attributes`; the fence is on by default |
 | `init(path, InitOptions { bare, branch, user }) -> Initialized` | make a repository, or find it there: `gitdir`, `top`, `bare`, `branch`, `fresh` |
 | `r.resolve(rev) -> Oid`, `r.head() -> Head`, `r.refs(folder) -> Vec<Named>` | a commit; the branch and its commit; refs with their ids, and what annotated tags lead to |
 | `r.object(rev) -> Option<Found>`, `r.short_id(oid, least) -> str` | any object as `rev-parse` names it, a tag by its own id; its first digits |
@@ -447,7 +471,7 @@ All functions say `needs { std.sys.Fs } fails { bgit.GitError }`, unless a line 
 | `r.current_branch()`, `r.worktrees()` | current branch and checkout records |
 | `r.show_paths(rev, paths, include_patch)`, `r.commit_text(oid)`, `render.pretty` | selected commit, raw message and formatting |
 | `r.show(rev) -> Shown`, `r.show_file(rev, path) -> File` | a commit with its patch; a file |
-| `r.diff(range, paths) -> Diff`, `r.diff_stat(range, paths) -> DiffStat`, `r.changed_files(range, paths) -> Vec<Changed>` | patch text; counts; names |
+| `r.diff(range, paths) -> Diff`, `r.diff_stat(range, paths) -> DiffStat`, `r.changed_files(range, paths) -> Vec<Changed>` | patch text, counts and names. Enable `staged_renames` for exact pairs and `hunk_ids` for `Diff.hunks` |
 | `r.diff_check(range, paths)`, `r.patch_for(range, paths, short)`, `r.patch_with(range, paths, short, abbrev)`, `render.graph` | diagnostics, optional short patch ids (respecting `core.abbrev`) and visual stats |
 | `Range`: `.Checkout`, `.Staged`, `.Cached { rev }`, `.Single { rev }`, `.Since { rev }`, `.Between { from, to }`, `.Fork { from, to }` | the two sides |
 | `r.status(StatusOptions { paths, untracked, submodules, manifest }) -> Status` | branch, upstream, changes, untracked files, separate additions and deletions. Set `manifest: true` for staged modes, tree and withheld paths. `Status.is_clean()` |
@@ -526,7 +550,7 @@ does that; it writes a new file and renames it. Loose objects and packs may have
 ## Where it differs from Git
 
 - `diff --check` uses default whitespace rules and seven-character conflict markers. Custom whitespace settings and marker lengths are outside this comparison.
-- **No rename detection, except in `blame`.** Use `status --no-renames` to list both paths. `merge-tree` matches `-X no-renames` and misses a move when
+- **Only exact staged moves and `blame` detect renames.** Edited moves stay separate in diffs. Use `status --no-renames` to list both paths. `merge-tree` matches `-X no-renames` and misses a move when
   both sides moved a file.
 - **The library reads repository settings by default.** `settings` adds the
   user's `git/ignore` and `git/attributes`. Conflicts always have the `merge` style. `init`, `add`, `commit` and `rev-parse` (for
@@ -549,7 +573,7 @@ does that; it writes a new file and renames it. Loose objects and packs may have
   `core.safecrlf=true`, `commit.cleanup=strip`, another `i18n.commitEncoding` than UTF-8, or `commit.gpgSign` (`--no-gpg-sign`
   commits without a signature), and where `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and their like are set.
 - `blame` prints ids as Git 2.56 and later do: one digit more than needed only when a commit without a parent is there. An older Git
-  always adds it. A file of the checkout that is not committed under its name, while another tracked file is gone, may be a rename: `blame` leaves it to Git.
+  always adds it. Use `blame --legacy-width` to match that layout. The flag leaves JSON unchanged. A file of the checkout that is not committed under its name, while another tracked file is gone, may be a rename: `blame` leaves it to Git.
 - `rev-parse` prints Git's `fatal:` and `warning:` lines, but not its extra `error:` line for a `^{<type>}` of the wrong type.
 - `add` stages nothing when one of its paths is ignored; Git stages the others. It adds no new submodules and knows no pathspec
   magic (`:(top)`). A name with brackets that exists, such as `app/[id]/page.tsx`, is that file and no pattern.
@@ -659,10 +683,11 @@ blood build . --release --emit cdylib --rt-prefix bext_bgit -o bext_bgit.bext.dy
 Its functions are `status`, `log`, `refs`, `show`, `show_file`, `diff`, `diff_stat`, `changed_files`, `merge_base` and `merge_tree`.
 `bgit call log '[".","HEAD",5]'` shows an answer without an extension.
 
-## The 35 checks
+## The 36 checks
 
 `bgit torture-check --all` makes its fixtures with stock `git` in the folder for temporary files, and asks stock `git` for the
-right answers. Use a new Git for these comparisons: 2.98.0 on macOS and 2.55.0 and 2.56.1 on Linux pass. Git 2.43.0 prints UTC dates differently,
+right answers. Use stock Git 2.98.0 for the full comparison on macOS and Linux. In check 34, Git 2.55.0
+can print a commit header for `show -- b` even when the commit did not change that path. Git 2.43.0 prints UTC dates differently,
 accepts a numeric prefix in malformed marker sizes and can detect renames even with `-X no-renames`.
 Only check 35 has a time limit: one second for a cold answer. A child that hangs for two minutes is stopped.
 
@@ -703,6 +728,7 @@ Only check 35 has a time limit: one second for a cold answer. A child that hangs
 | 33 | A pack cut in place under an open repository: a clean error, and right answers once it is whole again |
 | 34 | Review ids, stale commits, receipts, stacked folders, branch and worktree discovery, configuration, URLs, history, diff formats, whitespace and help |
 | 35 | `ls-files`, `for-each-ref`, joined short flags, `diff` of bare paths, `log -S`, `--grep` and `-L` as Git answers; `trial-merge` as `git merge-tree`; `stash`, `amend`, `reset --soft` and `--prune-merged` in twin repositories; guards and dry runs that change nothing; pages of hunks with cursors; 13 cold answers on 6,000 files, each within a second |
+| 36 | Dirty gitlink patches, line counts and status flags, staged R100 text and JSON, legacy blame widths, hunk references and read-only explanations |
 
 `--seed` and `--rounds` make checks 11, 17, 25, 31 and 32 fuzzers. The run always removes its folders, also after a failure; the line of a failed
 check says what differed, and `--only` with the same seed makes the case again. Only a run that is killed leaves its

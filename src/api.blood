@@ -6,6 +6,10 @@ namespace bgit
 // `api_rewrite.blood`, `api_stash.blood` and `api_save.blood`.
 
 pub struct Options {
+    /// Pair identical staged deletes and adds after filtering paths.
+    pub staged_renames: bool = false
+    /// Record hunk identifiers and offsets while rendering patches.
+    pub hunk_ids: bool = false
     /// The folder with the user's `git/ignore` and `git/attributes`: `XDG_CONFIG_HOME` or ~/.config. "" leaves them out.
     pub settings: str = ""
     /// Files whose content is never given away (`.env`, keys, credentials). `.None` turns the fence off.
@@ -363,12 +367,14 @@ fn changes(mut r: Repo, mut t: bgit.work.Tree, g: Range, spec: bgit.spec.Spec) -
         .Staged => {
             let h = r.refs.head()?
             let tree: Option<bgit.util.Oid> = if h.oid is .Some(o) { .Some(r.graph.tree(mut r.store, o)?) } else { .None }
-            bgit.delta.cached(mut r.store, tree, r.index, spec)?
+            let list = bgit.delta.cached(mut r.store, tree, r.index, spec)?
+            if r.options.staged_renames { bgit.delta.paired(move list) } else { list }
         }
         .Cached { rev } => {
             let o = commit(mut r, rev)?
             let tree = r.graph.tree(mut r.store, o)?
-            bgit.delta.cached(mut r.store, .Some(tree), r.index, spec)?
+            let list = bgit.delta.cached(mut r.store, .Some(tree), r.index, spec)?
+            if r.options.staged_renames { bgit.delta.paired(move list) } else { list }
         }
         .Single { rev } => {
             let o = commit(mut r, rev)?
@@ -422,14 +428,14 @@ fn dirty(mut r: Repo, mut t: bgit.work.Tree, spec: bgit.spec.Spec) -> Vec<bgit.w
     out
 }
 
-pub struct Changed { pub path: str, pub status: str }
+pub struct Changed { pub path: str, pub status: str, pub old_path: Option<str> = .None }
 
-/// `git diff --name-status --no-renames`: A, M, D or T, and the path. Names are shown even when the fence covers the content.
+/// `git diff --name-status`: A, M, D, T or staged R100, and the path. Names are shown even when the fence covers the content.
 pub fn Repo.changed_files(mut r: Repo, g: Range, paths: Vec<str>) -> Vec<Changed> needs { std.sys.Fs } fails { GitError } {
     begin(mut r)?
     let spec = bgit.spec.from_paths(paths)?
     let t = whole_view(mut r)?
-    [Changed { path: c.path.clone(), status: c.letter() } for c in changes(mut r, mut t, g, spec)?]
+    [Changed { path: c.path.clone(), old_path: c.old_path.clone(), status: c.letter() } for c in changes(mut r, mut t, g, spec)?]
 }
 
 /// One side of a change, or why it must not be shown.
@@ -451,6 +457,7 @@ fn side(mut r: Repo, mut t: bgit.work.Tree, c: bgit.delta.Change, new: bool) -> 
 
 /// Both sides of a change, or why its content must not be shown.
 fn sides(mut r: Repo, mut t: bgit.work.Tree, c: bgit.delta.Change) -> Result<(bgit.patch.Side, bgit.patch.Side), str> needs { std.sys.Fs } fails { GitError } {
+    if c.old_path is .Some(was) { if barred(r, was) is .Some(why) { return .Err(why.clone()) } }
     if c.old.mode != bgit.tree.GITLINK || c.new.mode != bgit.tree.GITLINK { if barred(r, c.path) is .Some(why) { return .Err(why.clone()) } }
     let old = side(mut r, mut t, c, false)?
     let new = try { side(mut r, mut t, c, true)? } catch { GitError { code, message } => { if code == .Refused { return .Err(message) }; fail GitError { code, message } } }
@@ -458,6 +465,7 @@ fn sides(mut r: Repo, mut t: bgit.work.Tree, c: bgit.delta.Change) -> Result<(bg
 }
 
 pub struct FileStat {
+    pub old_path: Option<str> = .None
     pub path: str
     pub status: str
     pub added: u64
@@ -471,7 +479,7 @@ pub struct FileStat {
 
 pub struct DiffStat { pub files: Vec<FileStat>, pub insertions: u64, pub deletions: u64 }
 
-/// `git diff --numstat --no-renames`.
+/// `git diff --numstat`. Options.staged_renames enables exact staged pairs.
 pub fn Repo.diff_stat(mut r: Repo, g: Range, paths: Vec<str>) -> DiffStat needs { std.sys.Fs } fails { GitError } {
     begin(mut r)?
     let spec = bgit.spec.from_paths(paths)?
@@ -479,7 +487,12 @@ pub fn Repo.diff_stat(mut r: Repo, g: Range, paths: Vec<str>) -> DiffStat needs 
     let out = DiffStat { files: [], insertions: 0, deletions: 0 }
     let how = algorithm(r)
     for c in changes(mut r, mut t, g, spec)? {
-        let f = FileStat { path: c.path.clone(), status: c.letter(), added: 0, deleted: 0, binary: false, withheld: .None }
+        let f = FileStat { path: c.path.clone(), old_path: c.old_path.clone(), status: c.letter(), added: 0, deleted: 0, binary: false, withheld: .None }
+        // Git counts the pointer change, never the synthetic "-dirty" suffix alone.
+        if c.old.mode == bgit.tree.GITLINK && c.new.mode == bgit.tree.GITLINK && c.old.oid == c.new.oid {
+            out.files.push(f)
+            continue
+        }
         match sides(mut r, mut t, c)? {
             .Err(why) => { f.withheld = .Some(why.clone()) }
             .Ok(both) => {
@@ -504,7 +517,9 @@ fn dark_side(s: bgit.patch.Side, binary: Option<bool>) -> bool {
 pub struct Withheld { pub path: str, pub why: str }
 
 pub struct Diff {
-    /// The text of `git diff --full-index --no-renames`.
+    pub hunks: Vec<bgit.patch.Reference> = []
+    pub renames: Vec<Changed> = []
+    /// The text of `git diff --full-index` with the selected rename policy.
     pub patch: std.bytes.Bytes
     /// The files that differ but whose content must not be shown.
     pub withheld: Vec<Withheld>
@@ -519,6 +534,11 @@ fn patch(mut r: Repo, mut t: bgit.work.Tree, list: Vec<bgit.delta.Change>, short
         match sides(mut r, mut t, c)? {
             .Err(why) => out.withheld.push(Withheld { path: c.path.clone(), why: why.clone() })
             .Ok(both) => {
+                if c.old_path is .Some(was) {
+                    out.renames.push(Changed { path: c.path.clone(), status: c.letter(), old_path: c.old_path.clone() })
+                    bgit.patch.rename(mut out.patch, was, c.path, both.0, both.1)
+                    continue
+                }
                 if least is .Some(n) {
                     let type_change = both.0.mode != 0 && both.1.mode != 0 && (both.0.mode & 61440 != both.1.mode & 61440)
                     if (both.0.mode == 0 || both.1.mode == 0 || type_change) && zero_short == "" {
@@ -527,14 +547,16 @@ fn patch(mut r: Repo, mut t: bgit.work.Tree, list: Vec<bgit.delta.Change>, short
                     both.0.short = if both.0.mode == 0 { zero_short.clone() } else { abbreviate(mut r, both.0.oid, .Some(n))? }
                     both.1.short = if both.1.mode == 0 { zero_short.clone() } else { abbreviate(mut r, both.1.oid, .Some(n))? }
                 }
-                bgit.patch.file(mut out.patch, c.path, both.0, both.1, zero_short, t.attrs.of(t.conf, c.path)?.binary, how)
+                let binary = t.attrs.of(t.conf, c.path)?.binary
+                if r.options.hunk_ids { bgit.patch.referenced(mut out.patch, c.path, both.0, both.1, zero_short, binary, how, true, mut out.hunks) }
+                else { bgit.patch.file(mut out.patch, c.path, both.0, both.1, zero_short, binary, how) }
             }
         }
     }
     out
 }
 
-/// `git diff --full-index --no-renames`.
+/// `git diff --full-index` with the selected rename policy.
 pub fn Repo.diff(mut r: Repo, g: Range, paths: Vec<str>) -> Diff needs { std.sys.Fs } fails { GitError } {
     r.patch_for(g, paths, false)?
 }
@@ -574,7 +596,21 @@ pub struct StatusOptions {
 fn of_module(c: bgit.delta.Change) -> bool { (c.old.mode == bgit.tree.GITLINK || c.old.mode == 0) && (c.new.mode == bgit.tree.GITLINK || c.new.mode == 0) }
 
 /// `code` is the XY pair of `git status --porcelain`: the index against HEAD, then the checkout against the index.
-pub struct StatusEntry { pub code: str, pub path: str }
+pub struct StatusEntry { pub code: str, pub path: str, pub submodule: Option<ModuleState> = .None }
+
+/// State inside a checked-out submodule, relative to the superproject index.
+@derive(Copy)
+pub struct ModuleState {
+    pub modified: bool = false
+    pub untracked: bool = false
+    pub head_mismatch: bool = false
+}
+
+pub fn ModuleState.dirty(s: ModuleState) -> bool { s.modified || s.untracked }
+
+fn staged_entry(c: bgit.delta.Change) -> StatusEntry {
+    StatusEntry { code: "${c.letter()} ", path: c.path.clone(), submodule: if c.new.mode == bgit.tree.GITLINK { .Some(ModuleState {}) } else { .None } }
+}
 
 pub struct Upstream { pub name: str, pub gone: bool, pub ahead: u64, pub behind: u64 }
 
@@ -652,14 +688,14 @@ pub fn Repo.status(mut r: Repo, o: StatusOptions) -> Status needs { std.sys.Fs }
     let i: u64 = 0
     for d in dirty(mut r, mut t, spec)? {
         let path = r.index.path(d.row).to_owned()
-        while i < staged.len() && std.text.cmp(staged[i].path, path) is .Less { codes.push(StatusEntry { code: "${staged[i].letter()} ", path: staged[i].path.clone() }); i += 1 }
+        while i < staged.len() && std.text.cmp(staged[i].path, path) is .Less { codes.push(staged_entry(staged[i])); i += 1 }
         let x: str = " "
         if i < staged.len() && staged[i].path == path { x = staged[i].letter(); i += 1 }
         let was = r.index.rows[d.row]
         let y: str = if d.gone { "D" } else if was.intent { "A" } else if d.mode & 61440 != was.ent.mode & 61440 { "T" } else { "M" }
-        codes.push(StatusEntry { code: "$x$y", path })
+        codes.push(StatusEntry { code: "$x$y", path, submodule: d.submodule })
     }
-    while i < staged.len() { codes.push(StatusEntry { code: "${staged[i].letter()} ", path: staged[i].path.clone() }); i += 1 }
+    while i < staged.len() { codes.push(staged_entry(staged[i])); i += 1 }
     codes.sort_by { x, y => std.text.cmp(x.path, y.path) }
     let fresh: Vec<str> = if o.untracked == .None { [] } else { t.untracked(r.index, spec, if o.untracked == .Files { .Files } else { .Folders })? }
     let branch: Option<str> = if head.branch is .Some(full) { .Some(if full.starts_with("refs/heads/") { full[11..].clone() } else { full.clone() }) } else { .None }
@@ -677,12 +713,17 @@ pub fn Repo.status(mut r: Repo, o: StatusOptions) -> Status needs { std.sys.Fs }
 /// The commit that is checked out in the submodule at `path`, and whether it has changes of its own; the zero id when
 /// nobody has checked it out. With `news`, untracked files count as changes.
 pub fn submodule(path: str, settings: str, news: bool) -> (bgit.util.Oid, bool) needs { std.sys.Fs } fails { GitError } {
-    if bgit.disk.look("$path/.git") is .None { return (bgit.util.zero(), false) }
+    let (head, state) = module_state(path, settings, news)?
+    (head, state.dirty())
+}
+
+pub fn module_state(path: str, settings: str, news: bool) -> (bgit.util.Oid, ModuleState) needs { std.sys.Fs } fails { GitError } {
+    if bgit.disk.look("$path/.git") is .None { return (bgit.util.zero(), ModuleState {}) }
     let r = open(path, Options { settings: settings.clone(), fence: .None })?
     defer close(move r)
     let s = r.status(StatusOptions { untracked: if news { .Folders } else { .None } })?
-    let .Some(head) = s.head else { return (bgit.util.zero(), false) }
-    (head, !s.is_clean())
+    let .Some(head) = s.head else { return (bgit.util.zero(), ModuleState {}) }
+    (head, ModuleState { modified: s.entries.len() > 0, untracked: s.untracked.len() > 0 })
 }
 
 /// Whether `path` names nothing at all: no file or folder of the checkout, none in the index, and none in HEAD or one of

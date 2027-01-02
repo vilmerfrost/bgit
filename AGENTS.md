@@ -14,7 +14,7 @@ Two packages in one workspace:
 - `cli/` is the program `bgit.cli`. `cli/main.blood` has the only `provide`: the host, `std.os.Libc` for the owner of a file and the
   telemetry log, threads (`std.tasks.PoolTasks`) for the syncs (`HostSystem`, a layer of `bgit.System`) and for `Repo.look_ahead`, and `btelemetry.TelemetrySys`.
   `cli/torture.blood`, `cli/torture_write.blood`, `cli/torture_merge.blood`, `cli/torture_telemetry.blood`,
-  `cli/torture_plumbing.blood`, `cli/torture_queries.blood`, `cli/torture_review.blood`, `cli/torture_v280.blood` and `cli/lab.blood` are the only files that start other programs.
+  `cli/torture_plumbing.blood`, `cli/torture_queries.blood`, `cli/torture_review.blood`, `cli/torture_v280.blood`, `cli/torture_diff.blood` and `cli/lab.blood` are the only files that start other programs.
 
 The public API and every difference from Git stand in [README.md](README.md). Change them together with the code.
 
@@ -67,6 +67,11 @@ The public API and every difference from Git stand in [README.md](README.md). Ch
   `--allow-local-rewrite` is there. `prune_merged` deletes only what the base reaches, and never a protected branch, the base or a branch in use. No rewrite touches
   `refs/remotes`. Each has `--dry-run`, and its answer holds the old id and a `restore` command. `stash` writes its commit and its log before the first
   file, merges in memory before `apply`, and never leaves conflict markers. What Git would convert on the way to the disk is `Unsupported`.
+- Check 36 compares dirty submodule patches and staged exact renames with Git. Match only after path filtering.
+  Keep `--no-renames` and the library defaults. A dirty suffix alone changes the patch but counts as 0/0.
+  Preserve porcelain status. Short status uses M, m and ? while JSON keeps each submodule flag separately.
+  `blame --legacy-width` changes text only. `diff --hunk-id` and JSON share `patch.identifier` with the hunk index.
+  Keep `cli/explain` read-only. Only allow listed commands and force dry-run for add.
 - **A cursor names one state.** `diff --cursor` compares `HunkIndex.fingerprint` with the one in the cursor, and refuses a stale one (exit 2).
 - `-S`, `-L`, hunk rows and trial merges give content away, so they ask `barred` too and list what they left out.
 - **Every wrong word on the command line ends with exit code 2**, names the word and shows a command that works. A new flag stands in
@@ -138,5 +143,5 @@ blood build --release -o ./bgit
 bsynth scan --repo . --json
 ```
 
-The gate is 0 lint findings, 139 unit tests, 35/35 checks and 0 hazards. Use a new seed each time you change an answer. Put a stock Git first on `PATH`: a `git` shim that
+The gate is 0 lint findings, 141 unit tests, 36/36 checks and 0 hazards. Use a new seed each time you change an answer. Put a stock Git first on `PATH`: a `git` shim that
 asks bgit would compare bgit with itself.

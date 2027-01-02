@@ -16,6 +16,7 @@ Usage: bgit [-C <dir>] [--json] [--no-fence] <command> [arguments] [-- <path>...
   init           make a repository: bgit init -b main <directory>
   branch         --show-current prints the branch; --prune-merged deletes local branches that are merged
   worktree       list --json for all checkouts
+  explain        diagnose a refusal or fallback: bgit explain --json -- status
   status         what is staged, changed and untracked
   add            stage files: bgit add <path>... | -A | -u
   commit         commit what is staged, or finish a merge: bgit commit -m <message>
@@ -62,7 +63,14 @@ const COMMON: str = "Also: -C <dir> (repeatable), --json, --no-fence, --help. Gi
 /// The commands with their own flags, an example that works, and their help. A flag with `=` takes a value.
 struct Command { name: str, flags: str, example: str, help: str }
 
-const COMMANDS: [Command; 28] = [
+const COMMANDS: [Command; 29] = [
+    Command { name: "explain", flags: "", example: "bgit explain --json -- status", help: "bgit explain [--json] [--] <command> [arguments]
+
+Check a read command again with the current files and settings. add uses --dry-run.
+Other writes are refused. No history is kept. A diagnosis exits 0 and reports the target exit code.
+JSON: exit_code, reason_code, feature, message, git_command
+Example: bgit explain --json -- status
+" },
     Command { name: "status", flags: "-uno -unormal -uall --untracked-files --short --porcelain --branch --no-renames --null --ignore-submodules", example: "bgit status --json", help: "bgit status [-s|--porcelain[=v1]] [-b] [-z] [--no-renames] [-u|-uno|-unormal|-uall] [--ignore-submodules=all] [-- <path>...]
 
 Show staged, changed and untracked paths. With no format flag, include the branch.
@@ -77,9 +85,11 @@ Show staged, changed and untracked paths. With no format flag, include the branc
   -z, --null                 a NUL byte behind each line, and paths as they are, without quotes
   --ignore-submodules[=all]  leave submodules out, as git does: also a new commit of one that is staged
 
+Short submodule codes: M for another commit, m for tracked edits, ? for untracked files.
+The submodule object gives dirty, modified, untracked and head_mismatch.
 Short flags combine: -sb, -sz, -sbz, -suno. A mode of -u ends the word.
 
-JSON: branch, head, upstream{name,gone,ahead,behind}, clean, entries[{status,path}], count, index_id,
+JSON: branch, head, upstream{name,gone,ahead,behind}, clean, entries[{status,path,submodule?}], count, index_id,
 head_tree, index_tree (null for conflicts), staged[{path,status,old_mode,new_mode}], withheld, withheld_count, ignored_count
 Example: bgit status --json
 " },
@@ -181,13 +191,13 @@ JSON of a file: path, oid, executable, symlink, size, encoding (utf-8 or base64)
 replaced and no content
 Example: bgit show HEAD~2:README.md
 " },
-    Command { name: "diff", flags: "--full-index --cached --stat --numstat --shortstat --name-only --name-status --check --quiet --exit-code --no-renames --no-color --color --no-ext-diff --no-patch --patch --null --hunk-index --by-symbol --cursor= --limit=", example: "bgit diff --cached", help: "bgit diff [--stat|--numstat|--shortstat|--name-only|--name-status|--check|--no-patch|--patch|--hunk-index|--by-symbol] [--cached] [--quiet] [--exit-code] [--no-renames] [--no-color|--color=never] [--no-ext-diff] [-z] [<rev>|<a> <b>|<a>..<b>|<a>...<b>] [[--] <path>...]
+    Command { name: "diff", flags: "--full-index --cached --stat --numstat --shortstat --name-only --name-status --check --quiet --exit-code --no-renames --no-color --color --no-ext-diff --no-patch --patch --null --hunk-id --hunk-index --by-symbol --cursor= --limit=", example: "bgit diff --cached", help: "bgit diff [--hunk-id] [--stat|--numstat|--shortstat|--name-only|--name-status|--check|--no-patch|--patch|--hunk-index|--by-symbol] [--cached] [--quiet] [--exit-code] [--no-renames] [--no-color|--color=never] [--no-ext-diff] [-z] [<rev>|<a> <b>|<a>..<b>|<a>...<b>] [[--] <path>...]
 
 The patch between the index and the checkout, or between what you name. diff-stat counts the lines of the
 same comparison and changed-files names its files. A file or folder that exists needs no -- before it, as long
 as no revision has its name: bgit diff src/a.c src/b.c. The words behind the first one have to exist, too.
 
-  --cached, --staged   HEAD or a given revision against the index
+  --cached, --staged   HEAD or a given revision against the index. Identical moves become R100
   --full-index         use full blob ids in patch headers
   -p, -u, --patch      output patch format (the default)
   -s, --no-patch       suppress diff output
@@ -199,10 +209,11 @@ as no revision has its name: bgit diff src/a.c src/b.c. The words behind the fir
   -z, --null           NUL-terminated unquoted paths with --name-only, --name-status or --numstat
   --quiet              suppress output and exit 1 when differences exist (implies --exit-code)
   --exit-code          exit 1 when differences exist, 0 when none
-  --no-renames         disable rename detection (bgit never detects renames)
+  --no-renames         keep separate deletes and adds for identical staged files
   --no-color           disable color output (also --color=never)
   --no-ext-diff        ignore external diff drivers (bgit never runs them)
   --check              flag whitespace and conflict markers on added lines (exit 2 for issues)
+  --hunk-id            print a stable ID before each @@ header. JSON always includes hunks[{id,path,offset}]
   --hunk-index         one row for each hunk, without its text: where it is, how large, and the function around it
   --by-symbol          the same rows, gathered by symbol
   --cursor <cursor>    the page behind the one that gave this cursor (next_cursor), for the same question
@@ -211,28 +222,28 @@ as no revision has its name: bgit diff src/a.c src/b.c. The words behind the fir
 A cursor holds as long as the comparison gives the same hunks. When something has changed, it is refused with
 exit code 2: start again without it.
 
-JSON: encoding, content (the patch), withheld[{path,why}]. --check gives clean and diagnostics. --quiet gives changed. For --stat see bgit diff-stat --help.
+JSON: encoding, content (the patch), hunks[{id,path,offset}], optional renames, withheld[{path,why}]. --check gives clean and diagnostics. --quiet gives changed. For --stat see bgit diff-stat --help.
 JSON of --hunk-index: files[{path,status,hunks[{id,symbol,kind,old_start,old_lines,new_start,new_lines,added,deleted,
 anchor}]}], count, total, offset, next_cursor, withheld[]. id stays the same when the hunk only moves; anchor is its
 first changed line. JSON of --by-symbol: symbols[{path,symbol,kind,added,deleted,hunks[]}] in place of files
 Example: bgit diff main...topic -- src
 " },
-    Command { name: "diff-stat", flags: "--cached", example: "bgit diff-stat HEAD", help: "bgit diff-stat [--cached] [<rev>|<a> <b>|<a>..<b>|<a>...<b>] [-- <path>...]
+    Command { name: "diff-stat", flags: "--cached --no-renames", example: "bgit diff-stat HEAD", help: "bgit diff-stat [--cached] [--no-renames] [<rev>|<a> <b>|<a>..<b>|<a>...<b>] [-- <path>...]
 
 Added and deleted lines of each file, a tab between them.
 
   --cached, --staged   compare a revision (default HEAD) against the index
 
-JSON: files[{status,path,added,deleted | binary | withheld}], count, insertions, deletions
+JSON: files[{status,path,old_path?,added,deleted | binary | withheld}], count, insertions, deletions
 Example: bgit diff-stat main...topic
 " },
-    Command { name: "changed-files", flags: "--cached", example: "bgit changed-files HEAD~1 HEAD", help: "bgit changed-files [--cached] [<rev>|<a> <b>|<a>..<b>|<a>...<b>] [-- <path>...]
+    Command { name: "changed-files", flags: "--cached --no-renames", example: "bgit changed-files HEAD~1 HEAD", help: "bgit changed-files [--cached] [--no-renames] [<rev>|<a> <b>|<a>..<b>|<a>...<b>] [-- <path>...]
 
-A, M, D or T and the path of each file that differs.
+A, M, D, T or R100 and the paths of each file that differs. --no-renames disables staged pairs.
 
   --cached, --staged   compare a revision (default HEAD) against the index
 
-JSON: files[{status,path}], count
+JSON: files[{status,path,old_path?}], count
 Example: bgit changed-files main...topic --json
 " },
     Command { name: "refs", flags: "", example: "bgit refs refs/heads", help: "bgit refs [<folder>]
@@ -406,8 +417,9 @@ Exit codes: 0 done; 1 --verify --quiet found nothing; 2 a flag or a form that bg
 4 no answer; 128 where git ends with 128: no repository, no such revision, no checkout
 Example: bgit rev-parse --abbrev-ref HEAD
 " },
-    Command { name: "blame", flags: "-L=", example: "bgit blame -L 10,20 src/app.blood", help: "bgit blame [-L <start>,<end>] [<rev>] [--] <file>
+    Command { name: "blame", flags: "-L= --legacy-width", example: "bgit blame -L 10,20 src/app.blood", help: "bgit blame [--legacy-width] [-L <start>,<end>] [<rev>] [--] <file>
 
+Use --legacy-width for the extra ID column of Git before 2.56. JSON is unchanged.
 The commit, the author and the date of each line, as git blame prints them. <file> is relative to the folder
 that bgit works in (-C). Without <rev>, the file of the checkout counts, and a line that is not committed
 stands under 00000000. Renames of the whole file are followed. The walk stops as soon as every line has its
@@ -695,6 +707,10 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
         let w = list[i].clone()
         i += 1
         if w == "--" { a.separated = true; if cmd == "rev-parse" { fail bgit.bad_args("rev-parse takes no --") }; while i < list.len() { a.paths.push(list[i].clone()); i += 1 }; break }
+        if cmd == "explain" && a.words.len() == 1 && !w.starts_with("-") {
+            a.paths = list.slice(i - 1, list.len())
+            break
+        }
         if !w.starts_with("-") || w == "-" {
             if cmd == "rev-parse" && a.words.len() > 0 { a.steps.push(w.clone()) }
             a.words.push(w)
@@ -805,10 +821,11 @@ fn parse_flags(given: Vec<str>, lock_fence: bool) -> Args fails { bgit.GitError 
     if seen.contains("--help") { a.words = if cmd == "" || cmd == "help" { ["help"] } else { ["help", cmd.clone()] }; return a }
     if seen.contains("--version") { a.words = ["version"]; return a }
     if a.messages.len() > 0 && !(a.file is .None) { fail bgit.bad_args("-m and -F exclude each other: give the message once") }
-    let paths = " status add log show diff diff-stat changed-files blame ls-files lane-diff ".contains(" $cmd ")
+    let paths = " explain status add log show diff diff-stat changed-files blame ls-files lane-diff ".contains(" $cmd ")
     if a.paths.len() > 0 && !paths { fail bgit.bad_args("$cmd takes no paths behind -- (\"${a.paths[0]}\")") }
     let styles = [f.clone() for f in ["--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--check", "--no-patch", "--patch", "--hunk-index", "--by-symbol"] if seen.contains(f)]
     if styles.len() > 1 { fail bgit.bad_args("${styles[0]} and ${styles[1]} exclude each other") }
+    if seen.contains("--hunk-id") && (seen.contains("--quiet") || (styles.len() > 0 && styles[0] != "--patch")) { fail bgit.bad_args("--hunk-id requires a visible patch") }
     if cmd == "diff" && (a.names || seen.contains("--name-status")) { a.words[0] = "changed-files" }
     a.flags = move seen
     if cmd == "status" && a.has("--short") && a.has("--porcelain") { fail bgit.bad_args("--short and --porcelain exclude each other") }
@@ -939,6 +956,15 @@ test "help and version still validate flags" {
     assert refusal(["--help", "-h"]).contains("-h")
     assert refusal(["-V", "--version"]).contains("--version")
     assert parse(["torture-check", "-V"])?.words == ["version"]
+}
+
+test "only visible patches take hunk IDs and explain keeps target arguments" {
+    assert parse(["diff", "--patch", "--hunk-id"])?.has("--hunk-id")
+    for flag in ["--numstat", "--name-only", "--quiet", "--no-patch", "--hunk-index", "--check"] {
+        assert refusal(["diff", "--hunk-id", flag.clone()]).contains("--hunk-id")
+    }
+    assert parse(["explain", "--json", "diff", "--cached", "--", "f"])?.paths == ["diff", "--cached", "--", "f"]
+    assert parse(["explain", "--json", "--", "show", "HEAD:f", "-o", "out"])?.paths == ["show", "HEAD:f", "-o", "out"]
 }
 
 test "native diff, ls-files and rev-parse polish flags" {

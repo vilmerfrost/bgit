@@ -6,8 +6,8 @@ Package {
     ffi: Ffi {}
     deps: [
         Dep { name: "bgit", caps: [.Fs, .Scheduler] }
-        Dep { name: "bsafe", source: .Git { url: "https://github.com/vilmerfrost/bsafe.git", rev: "3fdf67b81db1f736e43bbb25644c440523136567" }, caps: [.Fs] }
-        Dep { name: "btelemetry", source: .Git { url: "https://github.com/vilmerfrost/btelemetry.git", rev: "a799c5ae9b9c2e89adea758faba76786eba658ba" }, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+        Dep { name: "bsafe", source: .Git { url: "https://github.com/vilmerfrost/bsafe.git", rev: "cfbd3f792fa2131fef1dbd33e8f668468e1c1923" }, caps: [.Fs] }
+        Dep { name: "btelemetry", source: .Git { url: "https://github.com/vilmerfrost/btelemetry.git", rev: "2011610d023e7fd3a57be7044bc5e1c1fa7a4630" }, caps: [.Clock, .Env, .Fs], allow_ffi: true }
         Dep { name: "regex", source: .Blood }
     ]
 }

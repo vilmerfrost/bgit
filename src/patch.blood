@@ -1,6 +1,6 @@
 namespace bgit.patch
 
-// The text of `git diff --full-index --no-renames` for one file.
+// The text of a Git patch for one path or an exact rename.
 
 const CONTEXT: u64 = 3
 
@@ -73,11 +73,33 @@ pub fn split(a: [u8], at1: Vec<u64>, all: Vec<bgit.xdiff.Change>, context: u64) 
     out
 }
 
-fn hunks(mut out: std.bytes.Bytes, a: [u8], b: [u8], algorithm: bgit.xdiff.Algorithm) {
+/// Byte offset of the @@ header in the unannotated patch.
+pub struct Reference { pub id: str, pub path: str, pub offset: u64 }
+
+/// Shared by the patch and hunk index. Context and line numbers do not enter the ID.
+pub fn identifier(path: str, a: [u8], b: [u8], at1: Vec<u64>, at2: Vec<u64>, edits: [bgit.xdiff.Change], mut seen: Map<str, u64>) -> str {
+    let text = std.bytes.Bytes.new()
+    text.push_str("$path\n")
+    for c in edits {
+        for i in c.i1..c.i1 + c.n1 { text.push_byte('-'); text.push_bytes(a[at1[i]..at1[i + 1]]) }
+        for i in c.i2..c.i2 + c.n2 { text.push_byte('+'); text.push_bytes(b[at2[i]..at2[i + 1]]) }
+    }
+    let id: str = bgit.util.object_id("hunk", text).hex()[..12].clone()
+    let nth = (seen.lookup(id) ?? 0) + 1
+    seen.insert(id.clone(), nth)
+    if nth == 1 { id } else { "$id-$nth" }
+}
+
+fn hunks(mut out: std.bytes.Bytes, a: [u8], b: [u8], algorithm: bgit.xdiff.Algorithm, path: str, ids: bool, mut refs: Vec<Reference>) {
     let at1 = bgit.xdiff.starts(a)
     let at2 = bgit.xdiff.starts(b)
     let all = bgit.xdiff.between(a, b, at1, at2, algorithm)
+    let seen: Map<str, u64> = Map.new()
     for h in split(a, at1, all, CONTEXT) {
+        if ids {
+            let id = identifier(path, a, b, at1, at2, all.view_of()[h.first..h.last + 1], mut seen)
+            refs.push(Reference { id, path: path.clone(), offset: out.len() })
+        }
         out.push_str("@@ ")
         span(mut out, '-', h.s1, h.e1 - h.s1)
         out.push_byte(' ')
@@ -115,6 +137,15 @@ fn header(mut out: std.bytes.Bytes, was: str, path: str, old: Side, new: Side) {
     out.push_byte('\n')
 }
 
+pub fn rename(mut out: std.bytes.Bytes, was: str, path: str, old: Side, new: Side) {
+    header(mut out, was, path, old, new)
+    out.push_str("similarity index 100%\nrename from ")
+    quoted(mut out, "", was)
+    out.push_str("\nrename to ")
+    quoted(mut out, "", path)
+    out.push_byte('\n')
+}
+
 fn name_line(mut out: std.bytes.Bytes, sign: str, lead: str, path: str, there: bool) {
     out.push_str("$sign ")
     if there { quoted(mut out, lead, path); if path.contains(" ") { out.push_byte('\t') } } else { out.push_str("/dev/null") }
@@ -123,16 +154,23 @@ fn name_line(mut out: std.bytes.Bytes, sign: str, lead: str, path: str, there: b
 
 /// Append the patch of one file. `zero_short`: abbreviated zero OID for split type-change patches (empty for full-index). `binary`: what the attributes say; none lets the content decide.
 pub fn file(mut out: std.bytes.Bytes, path: str, old: Side, new: Side, zero_short: str, binary: Option<bool>, algorithm: bgit.xdiff.Algorithm) {
+    let refs: Vec<Reference> = []
+    referenced(mut out, path, old, new, zero_short, binary, algorithm, false, mut refs)
+}
+
+pub fn referenced(mut out: std.bytes.Bytes, path: str, old: Side, new: Side, zero_short: str, binary: Option<bool>, algorithm: bgit.xdiff.Algorithm, ids: bool, mut refs: Vec<Reference>) {
     if old.mode != 0 && new.mode != 0 && old.mode & 61440 != new.mode & 61440 {
         // Another type of file: Git shows the old one deleted and the new one added.
         let z: str = if old.short == "" && new.short == "" { "" } else if zero_short != "" { zero_short.clone() } else { "0".repeat(std.num.max(old.short.len(), new.short.len())) }
         let none = Side { short: z, mode: 0, oid: bgit.util.zero(), data: std.bytes.Bytes.new() }
-        file(mut out, path, old, none, zero_short, binary, algorithm)
-        file(mut out, path, none, new, zero_short, binary, algorithm)
+        referenced(mut out, path, old, none, zero_short, binary, algorithm, ids, mut refs)
+        referenced(mut out, path, none, new, zero_short, binary, algorithm, ids, mut refs)
         return
     }
     header(mut out, path, path, old, new)
-    if old.oid == new.oid || (old.data.len() == 0 && new.data.len() == 0) { return }
+    // A dirty gitlink has the same object name but different synthetic text.
+    let dirty = old.mode == bgit.tree.GITLINK && old.data.view_of() != new.data.view_of()
+    if (old.oid == new.oid && !dirty) || (old.data.len() == 0 && new.data.len() == 0) { return }
     let regular = (old.mode | new.mode) & 61440 == 32768
     let dark = bgit.util.is_binary(old.data) || bgit.util.is_binary(new.data)
     if regular && binary is .Some(yes) { dark = yes }
@@ -146,7 +184,7 @@ pub fn file(mut out: std.bytes.Bytes, path: str, old: Side, new: Side, zero_shor
     }
     name_line(mut out, "---", "a/", path, old.mode != 0)
     name_line(mut out, "+++", "b/", path, new.mode != 0)
-    hunks(mut out, old.data, new.data, algorithm)
+    hunks(mut out, old.data, new.data, algorithm, path, ids, mut refs)
 }
 
 /// The lines of one run while they are put together: whether it has begun and has a change, where it stands on both sides, and the

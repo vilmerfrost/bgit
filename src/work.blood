@@ -52,6 +52,7 @@ pub struct Dirty {
     /// Of a submodule: the commit that is checked out in it, and whether it has changes of its own.
     pub commit: bgit.util.Oid
     pub soiled: bool
+    pub submodule: Option<bgit.ModuleState> = .None
 }
 
 /// create_ce_mode of what lstat gave. Without core.filemode the executable bit is the index's.
@@ -290,11 +291,13 @@ pub fn Tree.examine(mut t: Tree, mut s: bgit.odb.Store, ix: bgit.index.Index, ro
             .Unlike(d) => if t.modules || ix.rows[d.row].ent.mode != bgit.tree.GITLINK { out.push(d) }
             .Module(row) => {
                 if !t.modules { continue }
-                let (commit, soiled) = bgit.submodule("${t.top}/${ix.path(row)}", t.settings, t.news)?
+                let (commit, state) = bgit.module_state("${t.top}/${ix.path(row)}", t.settings, t.news)?
                 // One that nobody has checked out is as the index has it.
-                if commit.is_zero() || (commit == ix.rows[row].ent.oid && !soiled) { continue }
+                state.head_mismatch = commit != ix.rows[row].ent.oid
+                let soiled = state.dirty()
+                if commit.is_zero() || (!state.head_mismatch && !soiled) { continue }
                 if mutes(t)? { fail bgit.unsupported("an ignore setting for submodules (submodule.<name>.ignore or diff.ignoreSubmodules) is in use") }
-                out.push(Dirty { row, gone: false, mode: bgit.tree.GITLINK, sure: true, commit, soiled })
+                out.push(Dirty { row, gone: false, mode: bgit.tree.GITLINK, sure: true, commit, soiled, submodule: .Some(state) })
             }
             .Racy { row, mode } => if differs(mut t, mut s, ix, row, mode)? { out.push(Dirty { row, gone: false, mode, sure: true, commit: bgit.util.zero(), soiled: false }) }
             .NoFolder => fail bgit.io("a folder of the checkout cannot be read")

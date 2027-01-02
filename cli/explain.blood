@@ -1,0 +1,83 @@
+namespace bgit.cli
+
+// Explain the current result. No invocation history, argument log or stored output.
+fn feature_of(cmd: str, message: str) -> str {
+    if message.contains("config includes") { return "include.path" }
+    if message.contains("staged deletes and adds") { return "status.renames" }
+    if message.contains("SHA-256") { return "extensions.objectFormat" }
+    if message.contains("reftable") { return "extensions.refStorage" }
+    if message.contains("BGIT_LOCK_FENCE") { return "BGIT_LOCK_FENCE" }
+    if message.contains("fence") { return "fence" }
+    if message.contains("ignore setting for submodules") { return "diff.ignoreSubmodules" }
+    if message.contains("unfinished merge") { return "unmerged index" }
+    for key in ["core.abbrev", "core.symlinks", "core.excludesfile", "core.attributesfile", "diff.algorithm",
+                "status.showUntrackedFiles", "status.aheadBehind", "status.branch", "index.lock", "mailmap.file", "mailmap.blob"] {
+        if message.contains(key) { return key.clone() }
+    }
+    cmd.clone()
+}
+
+// Only fixed words go into a recommendation. In particular, never repeat a
+// config value, message, path or revision as part of a shell command.
+fn stock(cmd: str, code: bgit.Code, cached: bool) -> str {
+    if code == .Refused { return "git status --short" }
+    match cmd {
+        "diff-stat" => if cached { "git diff --cached --numstat" } else { "git diff --numstat" },
+        "changed-files" => if cached { "git diff --cached --name-status" } else { "git diff --name-status" },
+        "diff" => if cached { "git diff --cached" } else { "git diff" },
+        "refs" => "git show-ref",
+        "worktree" => "git worktree list",
+        "lane-diff" => "git diff --stat",
+        "trial-merge" => "git merge-tree --help",
+        "status" | "log" | "show" | "ls-files" | "for-each-ref" | "remote" => "git $cmd",
+        "branch" => "git branch --show-current",
+        "blame" | "config" | "merge-base" | "merge-tree" | "rev-parse" | "symbolic-ref" | "add" => "git $cmd --help",
+        _ => "git help",
+    }
+}
+
+struct Diagnosis { status: u8, reason: str, feature: str, message: str, git: str = "" }
+
+fn diagnosis(json: bool, move d: Diagnosis) -> Output {
+    let Diagnosis { status, reason, feature, message, git } = move d
+    if !json { return plain("$reason ($status) $feature: $message\n$git\n", 0) }
+    let w = bgit.json.writer()
+    w.open('{'); w.kn("exit_code", status.to_u64()); w.kv("reason_code", reason)
+    w.kv("feature", feature); w.kv("message", message)
+    w.key("git_command"); if git == "" { w.null() } else { w.str(git) }
+    w.close('}'); w.b.push_byte('\n')
+    Output { text: std.mem.take(mut w.b), code: 0 }
+}
+
+fn explain(a: Args, from: u64) -> Output needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, bgit.System } fails { bgit.GitError } {
+    if a.paths.len() == 0 {
+        if a.separated { fail bgit.bad_args("explain needs a command after --") }
+        return diagnosis(a.json, Diagnosis { status: 0, reason: "usage", feature: "explain", message: "Give a command after -- to diagnose exit 3 (refused) or 4 (no answer)", git: "git help" })
+    }
+    let cmd = named(a.paths)
+    let target: Vec<str> = ["-C", a.dir.clone()]
+    target.append_move(a.paths.clone())
+    try {
+        let q = parse_cli(target)?
+        if q.words.len() == 0 { fail bgit.bad_args("explain needs a command") }
+        // Keep this allow list explicit. Neither a future command nor a new
+        // spelling of an output flag may accidentally dispatch a write.
+        match q.words[0] {
+            "status" | "log" | "diff" | "diff-stat" | "changed-files" | "blame" | "refs" | "worktree" |
+            "merge-base" | "merge-tree" | "lane-diff" | "trial-merge" | "config" | "remote" | "ls-files" |
+            "for-each-ref" | "symbolic-ref" | "rev-parse" => {},
+            "show" if q.output.is_none() => {},
+            "branch" if !q.has("--prune-merged") => {},
+            "add" => { q.dry = true },
+            _ => fail bgit.refused("explain only checks read commands and add --dry-run"),
+        }
+        let out = act(q, from)?
+        diagnosis(a.json, Diagnosis { status: out.code, reason: if out.code == 0 { "ok" } else { "result" }, feature: cmd, message: out.note })
+    } catch {
+        bgit.GitError { code, message } => {
+            if code == .BadArgs || code == .NotFound { fail bgit.GitError { code, message } }
+            let status = if is_config_fatal(code, message) { 128u8 } else { exit_code(code) }
+            diagnosis(a.json, Diagnosis { status, reason: code.slug(), feature: feature_of(cmd, message), message, git: stock(cmd, code, a.paths.contains("--cached") || a.paths.contains("--staged")) })
+        }
+    }
+}

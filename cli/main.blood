@@ -146,12 +146,13 @@ fn answer(mut r: bgit.Repo, a: Args, style: StatusStyle) -> Output needs { std.s
         if !a.json && !a.has("--no-renames") && possible_rename(s.entries) { fail bgit.unsupported("Git may pair staged deletes and adds. Use --no-renames to list them separately") }
         if a.json { bgit.render.status_json(s, mut w) }
         else {
-            if a.has("--short") && !a.has("--null") {
-                // Short text distinguishes a dirty submodule from a new commit. Porcelain calls both M.
-                for e in s.entries {
-                    if !e.code.ends_with("M") { continue }
-                    if r.index.find(e.path) is .Some(i) {
-                        if r.index.rows[i].ent.mode == bgit.tree.GITLINK { fail bgit.unsupported("Git distinguishes changes inside a submodule in short status") }
+            if a.has("--short") {
+                for i in 0..s.entries.len() {
+                    if s.entries[i].submodule is .Some(state) {
+                        if !state.head_mismatch && state.dirty() {
+                            let x = s.entries[i].code[..1].clone()
+                            s.entries[i].code = if state.modified { "${x}m" } else { "$x?" }
+                        }
                     }
                 }
             }
@@ -215,7 +216,7 @@ fn answer(mut r: bgit.Repo, a: Args, style: StatusStyle) -> Output needs { std.s
         let d = r.patch_with(range(a)?, a.paths, style.cli && !a.json && !a.has("--full-index"), style.abbrev)?
         if a.has("--exit-code") && (d.patch.len() > 0 || d.withheld.len() > 0) { code = 1 }
         if a.json { bgit.render.diff_json(d, mut w); w.b.push_byte('\n'); return Output { text: std.mem.take(mut w.b), code, missed: code == 1 } }
-        bgit.render.diff_text(d, mut out)
+        if a.has("--hunk-id") { bgit.render.annotated(d, mut out) } else { bgit.render.diff_text(d, mut out) }
         return Output { text: out, code, missed: code == 1 }
     } else if cmd == "diff-stat" {
         if a.has("--quiet") { return diff_quiet(mut r, a)? }
@@ -276,7 +277,9 @@ fn settings() -> str needs { std.sys.Env } {
 fn opened(a: Args, settings: str) -> bgit.Repo needs { std.sys.Fs } fails { bgit.GitError } {
     // `open` looks in the folders above, so a misspelled folder would get the answer of another repository.
     if !bgit.disk.is_dir(bgit.disk.followed(a.dir)) { fail bgit.not_found("-C names no folder: ${a.dir}") }
-    bgit.open(a.dir, bgit.Options { settings: settings.clone(), fence: if a.fence { .Some(bsafe.fence.FencePolicy {}) } else { .None } }) catch {
+    bgit.open(a.dir, bgit.Options { settings: settings.clone(),
+        staged_renames: a.cached && !a.has("--no-renames"), hunk_ids: a.words[0] == "diff" && (a.json || a.has("--hunk-id")),
+        fence: if a.fence { .Some(bsafe.fence.FencePolicy {}) } else { .None } }) catch {
         bgit.GitError { code, message } => fail bgit.GitError { code, message: if code == .NotFound { "$message: ${a.dir}" } else { message } }
     }
 }
@@ -494,6 +497,7 @@ fn act(a: Args, from: u64) -> Output needs { std.sys.Clock, std.sys.Env, std.sys
             if of != "" && command(of) is .None { fail bgit.bad_args("there is no command $of") }
             plain(help(of), 0)
         },
+        "explain" => explain(a, from)?,
         "add" => add(a, from)?,
         "commit" => commit(a, from)?,
         "amend" => amend(a)?,
