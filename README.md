@@ -79,6 +79,8 @@ For `show` and `log`, formats include `%H`, `%h`, `%an`, `%ae`, `%ad`, `%aI`, `%
 `show -s` omits the patch. `--oneline` keeps the full log JSON.
 
 For a staged move, `diff --cached` pairs a deleted and an added path with the same object ID and file type.
+For each destination in path order, bgit checks the first 100 unused sources in path order.
+It picks the first source with the same filename, or the first source if none of those 100 match.
 It prints `R100` with both paths in `--name-status` and only the destination in `--name-only`.
 `--numstat` and `--stat` show the move once. They keep shared directories and filenames outside the braces.
 Moving `a/f` to `a/b/f` prints `a/{ => b}/f`. The reverse prints `a/{b => }/f`.

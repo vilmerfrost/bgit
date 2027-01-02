@@ -206,39 +206,45 @@ pub fn cached(mut s: bgit.odb.Store, tree: Option<bgit.util.Oid>, ix: bgit.index
     out
 }
 
-// Pair in destination order. Prefer the same basename, then the earliest
-// unused source. Each queue is walked at most once, even for many empty files.
+// Git's find_identical_files considers the first 100 unused sources per
+// destination. Keep each object and file type in path order and unlink the
+// chosen source so the next destination gets a fresh window.
 pub fn paired(move list: Vec<Change>) -> Vec<Change> {
     if !list.any({ c => c.new.mode == 0 }) || !list.any({ c => c.old.mode == 0 }) { return list }
     let first: Map<str, u64> = Map.new()
-    let next = Vec.filled<[u64; 2]>(list.len(), [list.len(), list.len()])
+    let next = Vec.filled<u64>(list.len(), list.len())
     let used = Vec.filled<bool>(list.len(), false)
     for k in 0..list.len() {
         let i = list.len() - 1 - k
         if list[i].new.mode != 0 { continue }
         let key = "${kind(list[i].old.mode)}:${list[i].old.oid.hex()}"
-        let keys = ["$key/${bgit.util.base(list[i].path)}", key.clone()]
-        for j in 0..2 {
-            next[i][j] = first.lookup(keys[j]) ?? list.len()
-            first.insert(keys[j].clone(), i)
-        }
+        next[i] = first.lookup(key) ?? list.len()
+        first.insert(move key, i)
     }
     for i in 0..list.len() {
         if list[i].old.mode != 0 { continue }
         let key = "${kind(list[i].new.mode)}:${list[i].new.oid.hex()}"
-        let keys = ["$key/${bgit.util.base(list[i].path)}", key.clone()]
-        for j in 0..2 {
-            let from = first.lookup(keys[j]) ?? list.len()
-            while from < list.len() && used[from] { from = next[from][j] }
-            first.insert(keys[j].clone(), from)
-            if from == list.len() { continue }
-            used[from] = true
-            let old = list[from].old
-            let name = list[from].path.clone()
-            list[i].old = old
-            list[i].old_path = .Some(name)
-            break
+        let head = first.lookup(key) ?? list.len()
+        if head == list.len() { continue }
+        let from = head
+        let prev = list.len()
+        let candidate = head
+        let base = bgit.util.base(list[i].path)
+        for _ in 0..100 {
+            if candidate == list.len() { break }
+            if bgit.util.base(list[candidate].path) == base {
+                from = candidate
+                break
+            }
+            prev = candidate
+            candidate = next[candidate]
         }
+        if from == head { first.insert(move key, next[from]) } else { next[prev] = next[from] }
+        used[from] = true
+        let old = list[from].old
+        let name = list[from].path.clone()
+        list[i].old = old
+        list[i].old_path = .Some(name)
     }
     [list[i].clone() for i in 0..list.len() if !used[i]]
 }

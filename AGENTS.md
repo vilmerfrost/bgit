@@ -69,6 +69,7 @@ The public API and every difference from Git stand in [README.md](README.md). Ch
   file, merges in memory before `apply`, and never leaves conflict markers. What Git would convert on the way to the disk is `Unsupported`.
 - Check 36 compares dirty submodule patches, nested status and staged exact renames with Git. Match only after path filtering.
   Propagate nested tracked and untracked changes separately. Keep the JSON state for a missing indexed submodule.
+  For each destination, prefer a matching basename among the first 100 unused compatible sources, then fall back to the first.
   In rename stats, a shared directory and filename can leave one side of the braces empty.
   Keep `--no-renames` and the library defaults. A dirty suffix alone changes the patch but counts as 0/0.
   Preserve porcelain status. Short status uses M, m and ? while JSON keeps each submodule flag separately.

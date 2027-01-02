@@ -158,6 +158,30 @@ case "$("$BGIT" explain --json -- status)" in
     *'"exit_code":4,"reason_code":"unsupported","feature":"include.path"'*'"git_command":"git status"'*) ;;
     *) exit 1 ;;
 esac
+# Compare each single destination with a fresh index, then consume sources in order.
+cd "$HOME"
+for count in 5 100 101 102 120; do
+    git init -q -b main "copies-$count"
+    cd "copies-$count"
+    mkdir src dst
+    i=0
+    while [ "$i" -lt "$count" ]; do
+        echo identical > "src/$(printf 'f%03d' "$i")"
+        i=$((i + 1))
+    done
+    git add src
+    git commit -qm copies
+    git rm -qr --cached src
+    for names in f099 f100 f101 other 'a f099 f101 other'; do
+        for name in $names; do
+            echo identical > "dst/$name"
+            git add "dst/$name"
+        done
+        same diff --cached --name-status
+        git rm -qr --cached dst
+    done
+    cd ..
+done
 test "$failed" = 0
 echo ok"#, [])?
     need(result.trim() == "ok", "gitlink comparison did not finish")?
